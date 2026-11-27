@@ -32,6 +32,18 @@ export class DeviceStorage {
     })
   }
 
+  async findDevice (deviceId: string): Promise<DeviceInfo | undefined> {
+    return await this.dataSource.transaction(async manager => {
+      const deviceRepository = manager.getRepository(Device)
+      const device = await deviceRepository.findOne({
+        where: {
+          id: deviceId
+        }
+      })
+      return device === null ? undefined : mapToDeviceInfo(device)
+    })
+  }
+
   async getAll (): Promise<DeviceInfo[]> {
     return await this.dataSource.transaction(async manager => {
       const deviceRepository = manager.getRepository(Device)

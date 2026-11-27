@@ -1,5 +1,5 @@
 import { Application, Request } from 'express'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import z from 'zod'
@@ -7,6 +7,7 @@ import z from 'zod'
 import { AudioMetadataBackend, ProcessorBackend, STTBackend, TTSBackend } from './backend/backend'
 import { convertContentPrivacyConfig, convertGeneralConfig, convertNightModeConfig, convertSafeModeConfig, convertSpotifyConfig, convertStereoConfig, convertTelegramConfig, convertVkCallsConfig } from './config'
 import { Dialog } from './dialog'
+import { getEnvironment } from './environment'
 import { getLogger } from './logger'
 import { getBoundary, parse } from './multipart'
 import { DeviceStorage } from './storage/database'
@@ -110,9 +111,123 @@ export class VCConnection {
   }
 }
 
+export function bearerTokenMatches (header: string | undefined, expectedSecret: string | undefined): boolean {
+  if (!expectedSecret || !header) {
+    return false
+  }
+  const a = Buffer.from(`Bearer ${expectedSecret}`)
+  const b = Buffer.from(header)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 export function registerVCApiRoutes (app: Application, server: Server,
   storage: DeviceStorage, backends: VCApiBackends): VCRouter {
   const logger = getLogger()
+  const environment = getEnvironment()
+
+  if (environment.AUTH_MODE === 'enforce') {
+    app.use((request, response, next) => {
+      if (request.path === '/account/attach_xtoken' || !request.deviceInfo) {
+        next()
+        return
+      }
+
+      storage.findDevice(request.deviceInfo.deviceId)
+        .then(device => {
+          if (device === undefined) {
+            response.status(401).json({
+              code: 401,
+              error: '401:Unauthorized',
+              qid: generateQueryId(),
+              reason: 'Unknown device'
+            })
+            return
+          }
+          const expectedSecret = device.config.auth.sessionSecret
+          if (bearerTokenMatches(request.headers.authorization, expectedSecret)) {
+            next()
+            return
+          }
+
+          response.status(401).json({
+            code: 401,
+            error: '401:Unauthorized',
+            qid: generateQueryId(),
+            reason: 'Invalid or missing session secret'
+          })
+        })
+        .catch(error => {
+          logger.error('failed to check auth: ', error)
+          response.status(500).end()
+        })
+    })
+  }
+
+  app.post('/account/attach_xtoken', (request, response) => {
+    if (!request.deviceInfo) {
+      response.status(500).end()
+      return
+    }
+
+    const xtokenId = request.query['xtoken_id']
+      ? String(Array.isArray(request.query['xtoken_id'])
+        ? request.query['xtoken_id'][0]
+        : request.query['xtoken_id'])
+      : ''
+
+    storage.getOrCreate(request.deviceInfo.deviceId,
+      getDefaultDeviceConfig())
+      .then(device => {
+        if (!device.config.auth.accountId) {
+          device.config.auth.accountId = randomUUID()
+        }
+        device.config.auth.sessionSecret = randomBytes(32).toString('base64url')
+        device.config.auth.xtokenId = xtokenId
+        device.config.auth.attachedAt = Date.now()
+
+        return storage.saveConfig(device).then(() => {
+          response.status(200).json({
+            qid: generateQueryId(),
+            result: {
+              account_id: device.config.auth.accountId,
+              coordinates: '',
+              session_id: randomUUID(),
+              session_secret: device.config.auth.sessionSecret
+            }
+          })
+        })
+      })
+      .catch(error => {
+        logger.error('failed to attach xtoken: ', error)
+        response.status(500).end()
+      })
+  })
+
+  app.get('/account/info', (request, response) => {
+    if (!request.deviceInfo) {
+      response.status(500).end()
+      return
+    }
+
+    storage.getOrCreate(request.deviceInfo.deviceId,
+      getDefaultDeviceConfig())
+      .then(device => {
+        response.status(200).json({
+          qid: generateQueryId(),
+          result: {
+            account_id: device.config.auth.accountId,
+            phone: null,
+            profiles: [],
+            sessions_count: 1,
+            username: environment.ACCOUNT_USERNAME
+          }
+        })
+      })
+      .catch(error => {
+        logger.error('failed to get account info: ', error)
+        response.status(500).end()
+      })
+  })
 
   app.get('/account/settings/v1/reminders', (request, response) => {
     if (!request.deviceInfo) {
@@ -855,9 +970,36 @@ export function registerVCApiRoutes (app: Application, server: Server,
 
   server.on('upgrade', (request, socket, head) => {
     if (request.url?.startsWith('/connect')) {
-      wsServer.handleUpgrade(request, socket, head, client => {
-        wsServer.emit('connection', client, request)
-      })
+      const handleConnection = () => {
+        wsServer.handleUpgrade(request, socket, head, client => {
+          wsServer.emit('connection', client, request)
+        })
+      }
+
+      if (environment.AUTH_MODE !== 'enforce') {
+        handleConnection()
+        return
+      }
+
+      const deviceId = new URLSearchParams(request.url.split('?')[1] ?? '').get('device_id')
+      if (!deviceId) {
+        socket.destroy()
+        return
+      }
+
+      storage.getOrCreate(deviceId, getDefaultDeviceConfig())
+        .then(device => {
+          const expectedSecret = device.config.auth.sessionSecret
+          if (bearerTokenMatches(request.headers.authorization, expectedSecret)) {
+            handleConnection()
+            return
+          }
+
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+        })
+        .catch(() => {
+          socket.destroy()
+        })
       return
     }
     socket.destroy()
