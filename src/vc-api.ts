@@ -303,6 +303,11 @@ export function registerVCApiRoutes (app: Application, server: Server,
     }
 
     let result: unknown
+    // ветки alarms/night_light сохраняют конфиг САМИ внутри мьютекса
+    // (со свежим конфигом); внешний save ниже для них не выполняется,
+    // иначе устаревший снимок перезапишет запись (потеря апдейта →
+    // PUT-цикл колонки, найдено 06.12 на приёмке)
+    let savedInLock = false
 
     storage.getOrCreate(request.deviceInfo.deviceId,
       getDefaultDeviceConfig())
@@ -327,6 +332,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
               const fresh = await storage.getOrCreate(request.deviceInfo.deviceId,
                 getDefaultDeviceConfig())
               const counter = (): number => ++fresh.config.settings.alarms.revision
+              savedInLock = true
               const updated = []
               const previous = []
 
@@ -415,6 +421,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
             await withDeviceLock(request.deviceInfo.deviceId, async () => {
               const fresh = await storage.getOrCreate(request.deviceInfo.deviceId,
                 getDefaultDeviceConfig())
+              savedInLock = true
               const nightLight = fresh.config.settings.nightLight
               const before = structuredClone(nightLight)
 
@@ -503,8 +510,10 @@ export function registerVCApiRoutes (app: Application, server: Server,
           }
         }
 
-        await storage.saveConfig(device)
-        logger.debug('config saved')
+        if (!savedInLock) {
+          await storage.saveConfig(device)
+          logger.debug('config saved')
+        }
 
         response.status(200).json({
           qid: generateQueryId(),
