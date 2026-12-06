@@ -1,17 +1,23 @@
-import { Application, Request } from 'express'
+import { Application, Request, Response } from 'express'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import z from 'zod'
 
+import type { Alarm } from './storage/types'
+
 import { AudioMetadataBackend, ProcessorBackend, STTBackend, TTSBackend } from './backend/backend'
-import { convertContentPrivacyConfig, convertGeneralConfig, convertNightModeConfig, convertSafeModeConfig, convertSpotifyConfig, convertStereoConfig, convertTelegramConfig, convertVkCallsConfig } from './config'
+import { convertContentPrivacyConfig, convertGeneralConfig, convertNightLightConfig, convertNightModeConfig, convertSafeModeConfig, convertSpotifyConfig, convertStereoConfig, convertTelegramConfig, convertVkCallsConfig } from './config'
 import { DeviceRuntime } from './device-state'
 import { Dialog, DialogResult } from './dialog'
 import { getLogger } from './logger'
 import { getBoundary, parse } from './multipart'
+import { alarmToWire, expireOneShotAlarms } from './skills/alarms'
+import { FALLBACK } from './skills/speech'
+import { pruneExpired, timersDirective } from './skills/timers'
 import { DeviceStorage } from './storage/database'
 import { getDefaultDeviceConfig } from './storage/defaults'
+import { withDeviceLock } from './storage/locks'
 
 enum VCConnectionMessageType {
   ACK = 1,
@@ -169,14 +175,33 @@ export function registerVCApiRoutes (app: Application, server: Server,
 
     storage.getOrCreate(request.deviceInfo.deviceId,
       getDefaultDeviceConfig())
-      .then(device => {
+      .then(async device => {
         switch (request.params['settings_id']) {
-          case 'alarm_music': {
-            result = []
-            break
-          }
           case 'alarms': {
-            result = []
+            // «ленивое» отключение просроченных разовых (D6); после сохранения
+            // один раз пушим UPDATE_CONFIG — колонка переспрашивает настройки
+            const wire = await withDeviceLock(request.deviceInfo.deviceId, async () => {
+              const fresh = await storage.getOrCreate(request.deviceInfo.deviceId,
+                getDefaultDeviceConfig())
+              const now = new Date()
+              const expiredAlarms = expireOneShotAlarms(fresh.config, now)
+              if (expiredAlarms.length > 0) {
+                await storage.saveConfig(fresh)
+              }
+              return {
+                expiredAlarms: expiredAlarms.length,
+                items: fresh.config.settings.alarms.items.map(alarm => alarmToWire(alarm))
+              }
+            })
+            if (wire.expiredAlarms > 0) {
+              for (const connection of router.connections) {
+                if (connection.deviceId === request.deviceInfo.deviceId) {
+                  connection.updateConfig()
+                    .catch(error => logger.warn('failed to push config update: ', error))
+                }
+              }
+            }
+            result = wire.items
             break
           }
           case 'content_privacy': {
@@ -190,7 +215,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
             break
           }
           case 'night_light': {
-            result = []
+            result = [convertNightLightConfig(device.config.settings.nightLight)]
             break
           }
           case 'night_mode': {
@@ -219,6 +244,9 @@ export function registerVCApiRoutes (app: Application, server: Server,
             break
           }
           default: {
+            // полный ресинк настроек ходит и по необслуживаемым id — отвечаем
+            // пустым списком без ошибки (поправка 4 DECISIONS.md)
+            logger.debug(`unhandled settings id: ${request.params['settings_id']}`)
             result = []
             break
           }
@@ -236,8 +264,31 @@ export function registerVCApiRoutes (app: Application, server: Server,
   })
 
   const generalConfigType = z.object({
+    clock_enabled: z.boolean().optional(),
     coordinates: z.array(z.number()).optional(),
-    master_volume: z.number().optional()
+    master_volume: z.number().optional(),
+    // тело PUT записи девайса от колонки (D13: {id, master_volume, revision}) —
+    // неизвестные поля (id, revision, ...) zod отбрасывает сам
+    timezone: z.string().optional()
+  })
+
+  // формат записи будильника на проводе (00-context.md §6.2)
+  const alarmWireType = z.object({
+    alarm_time: z.number(),
+    enabled: z.boolean(),
+    first_time: z.number(),
+    id: z.uuid(),
+    revision: z.number(),
+    weekdays: z.array(z.number().int().min(0).max(6))
+  })
+
+  const nightLightPutType = z.object({
+    color: z.string().optional(),
+    enabled: z.boolean().optional(),
+    id: z.uuid().optional(),
+    mode: z.string().optional(),
+    revision: z.number().optional(),
+    speed: z.number().optional()
   })
 
   app.put('/device/settings/v1/:device_id/:settings_id/:device_id_2', (request, response) => {
@@ -255,14 +306,68 @@ export function registerVCApiRoutes (app: Application, server: Server,
 
     storage.getOrCreate(request.deviceInfo.deviceId,
       getDefaultDeviceConfig())
-      .then(device => {
+      .then(async device => {
         const oldConfig = structuredClone(device.config)
 
         switch (request.params['settings_id']) {
-          case 'alarm_music': {
-            break
-          }
           case 'alarms': {
+            // тела от колонки — один объект (D4/D13); массив — для тестов
+            const body = request.body
+            const isBatch = Array.isArray(body)
+            const parsedAlarms = z.array(alarmWireType).safeParse(isBatch ? body : [body])
+            if (!parsedAlarms.success) {
+              response.status(400).json({
+                error: 'invalid alarms body',
+                qid: generateQueryId()
+              })
+              return
+            }
+
+            await withDeviceLock(request.deviceInfo.deviceId, async () => {
+              const fresh = await storage.getOrCreate(request.deviceInfo.deviceId,
+                getDefaultDeviceConfig())
+              const counter = (): number => ++fresh.config.settings.alarms.revision
+              const updated = []
+              const previous = []
+
+              for (const wireAlarm of parsedAlarms.data) {
+                const existing = fresh.config.settings.alarms.items.find(item => item.id === wireAlarm.id)
+                previous.push(existing === undefined ? null : alarmToWire(existing))
+
+                let record: Alarm
+                if (existing) {
+                  existing.alarmTime = wireAlarm.alarm_time
+                  existing.enabled = wireAlarm.enabled
+                  existing.firstTime = wireAlarm.first_time
+                  existing.weekdays = [...wireAlarm.weekdays]
+                  existing.revision = counter()
+                  record = existing
+                } else {
+                  record = {
+                    alarmTime: wireAlarm.alarm_time,
+                    enabled: wireAlarm.enabled,
+                    firstTime: wireAlarm.first_time,
+                    id: wireAlarm.id,
+                    revision: counter(),
+                    weekdays: [...wireAlarm.weekdays]
+                  }
+                  fresh.config.settings.alarms.items.push(record)
+                }
+                updated.push(alarmToWire(record))
+              }
+
+              await storage.saveConfig(fresh)
+
+              result = isBatch
+                ? {
+                    new: updated,
+                    old: previous
+                  }
+                : {
+                    new: updated[0],
+                    old: previous[0]
+                  }
+            })
             break
           }
           case 'content_privacy': {
@@ -276,11 +381,17 @@ export function registerVCApiRoutes (app: Application, server: Server,
           }
           case 'general': {
             const update = generalConfigType.parse(request.body)
-            if (update.master_volume) {
+            if (update.master_volume !== undefined) {
               device.config.settings.general.masterVolume = update.master_volume
             }
-            if (update.coordinates) {
+            if (update.coordinates !== undefined) {
               device.config.settings.general.coordinates = update.coordinates
+            }
+            if (update.clock_enabled !== undefined) {
+              device.config.settings.general.clockEnabled = update.clock_enabled
+            }
+            if (update.timezone !== undefined) {
+              device.config.settings.general.timezone = update.timezone
             }
 
             device.config.settings.general.revision++
@@ -292,6 +403,45 @@ export function registerVCApiRoutes (app: Application, server: Server,
             break
           }
           case 'night_light': {
+            const parsedNightLight = nightLightPutType.safeParse(request.body)
+            if (!parsedNightLight.success) {
+              response.status(400).json({
+                error: 'invalid night light body',
+                qid: generateQueryId()
+              })
+              return
+            }
+
+            await withDeviceLock(request.deviceInfo.deviceId, async () => {
+              const fresh = await storage.getOrCreate(request.deviceInfo.deviceId,
+                getDefaultDeviceConfig())
+              const nightLight = fresh.config.settings.nightLight
+              const before = structuredClone(nightLight)
+
+              if (parsedNightLight.data.color !== undefined) {
+                nightLight.color = parsedNightLight.data.color
+              }
+              if (parsedNightLight.data.enabled !== undefined) {
+                nightLight.enabled = parsedNightLight.data.enabled
+              }
+              if (parsedNightLight.data.mode !== undefined) {
+                nightLight.mode = parsedNightLight.data.mode
+              }
+              if (parsedNightLight.data.speed !== undefined) {
+                nightLight.speed = parsedNightLight.data.speed
+              }
+              if (parsedNightLight.data.id !== undefined) {
+                nightLight.id = parsedNightLight.data.id
+              }
+              nightLight.revision = Math.max(nightLight.revision, parsedNightLight.data.revision ?? 0) + 1
+
+              await storage.saveConfig(fresh)
+
+              result = {
+                new: convertNightLightConfig(nightLight),
+                old: convertNightLightConfig(before)
+              }
+            })
             break
           }
           case 'night_mode': {
@@ -353,9 +503,8 @@ export function registerVCApiRoutes (app: Application, server: Server,
           }
         }
 
-        storage.saveConfig(device)
-          .then(() => logger.debug('config saved'))
-          .catch(error => logger.error('failed to save config: ', error))
+        await storage.saveConfig(device)
+        logger.debug('config saved')
 
         response.status(200).json({
           qid: generateQueryId(),
@@ -363,7 +512,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
         })
       })
       .catch(error => {
-        logger.error('failed to get config: ', error)
+        logger.error('failed to process settings PUT: ', error)
         response.status(500).end()
       })
   })
@@ -449,6 +598,29 @@ export function registerVCApiRoutes (app: Application, server: Server,
     response.status(200).header({ 'content-type': 'application/grpc' }).end()
   })
 
+  // тело любого события колонки (00-context.md §6.4) — бесплатный снапшот стейта
+  const eventBodyType = z.object({
+    client_data: z.object({
+      bluetooth: z.object({
+        connected: z.boolean(),
+        pairing: z.boolean()
+      }).optional(),
+      timer: z.object({
+        name: z.string().default(''),
+        status: z.number(),
+        time: z.number(),
+        time_left: z.number(),
+        timer_id: z.number()
+      }).optional()
+    }).optional(),
+    client_state: z.object({
+      clock_brightness: z.number().optional(),
+      demo_mode: z.boolean().optional(),
+      mic_on: z.boolean().optional(),
+      volume: z.number().optional()
+    }).optional()
+  }).optional()
+
   app.post('/phrase/create/event', (request, response) => {
     if (!request.deviceInfo) {
       response.status(500).end()
@@ -457,20 +629,156 @@ export function registerVCApiRoutes (app: Application, server: Server,
 
     const event = getQueryOrThrow(request, 'event')
     logger.info(`received event: ${event}, ${JSON.stringify(request.body)}`)
-    response.status(200).json({
-      qid: generateQueryId(),
-      result: {
-        phrase_id: randomUUID(),
-        phrase_result: {
-          asr_text: null,
-          commands: [],
-          controls: [],
-          intent: 'radioegor146',
-          secure: false,
-          skill: 'radioegor146'
+
+    const snapshot = eventBodyType.safeParse(request.body)
+    if (snapshot.success && snapshot.data !== undefined) {
+      runtime.set(request.deviceInfo.deviceId, {
+        ...(snapshot.data.client_data?.bluetooth === undefined
+          ? {}
+          : {
+              bluetoothConnected: snapshot.data.client_data.bluetooth.connected,
+              bluetoothPairing: snapshot.data.client_data.bluetooth.pairing
+            }),
+        ...(snapshot.data.client_state?.clock_brightness === undefined
+          ? {}
+          : { clockBrightness: snapshot.data.client_state.clock_brightness }),
+        ...(snapshot.data.client_state?.demo_mode === undefined
+          ? {}
+          : { demoMode: snapshot.data.client_state.demo_mode }),
+        ...(snapshot.data.client_state?.mic_on === undefined
+          ? {}
+          : { micOn: snapshot.data.client_state.mic_on }),
+        ...(snapshot.data.client_state?.volume === undefined
+          ? {}
+          : { volume: snapshot.data.client_state.volume })
+      })
+    }
+
+    switch (event) {
+      case 'get_timer_indication': {
+        const timer = snapshot.success ? snapshot.data?.client_data?.timer : undefined
+        if (timer === undefined || timer.status !== 3) {
+          // других статусов не наблюдали (D2) — логируем и отвечаем без команд
+          logger.warn(`get_timer_indication with unexpected body/status: ${JSON.stringify(request.body)}`)
+          respondEmptyPhraseResult(response)
+          return
         }
+
+        // звонок ЛОКАЛЬНЫЙ: это отчёт колонки, не триггер (D1/D15). Таймер
+        // убирается из таблицы под мьютексом; TTS-синтез — вне мьютекса.
+        withDeviceLock(request.deviceInfo.deviceId, async () => {
+          const device = await storage.getOrCreate(request.deviceInfo.deviceId,
+            getDefaultDeviceConfig())
+          const known = device.config.timers.items.find(item => item.id === timer.timer_id)
+          device.config.timers.items = device.config.timers.items
+            .filter(item => item.id !== timer.timer_id)
+          await storage.saveConfig(device)
+          return known
+        })
+          .then(known => {
+            if (!known) {
+              logger.warn(`timer indication for unknown timer_id ${timer.timer_id} (answering by body)`)
+            }
+            const name = timer.name || known?.name || ''
+            const text = FALLBACK.timerFired(name)
+
+            const respond = (speech: Buffer) => {
+              const streamId = randomUUID()
+              streamIdToSpeechMap.set(streamId, speech)
+              response.status(200).json({
+                qid: generateQueryId(),
+                result: {
+                  phrase_id: randomUUID(),
+                  phrase_result: {
+                    asr_text: null,
+                    commands: [{
+                      prologue_sound: {
+                        blocking: true,
+                        encoder: 'opus',
+                        encoder_bitrate: null,
+                        encoder_frame_size: null,
+                        force_say: false,
+                        kws_skip: null,
+                        long_reader_request: false,
+                        model_name: 'tts',
+                        normalize: true,
+                        speed: 1,
+                        stream_hls: false,
+                        stream_id: streamId,
+                        text,
+                        type: 'tts'
+                      },
+                      repeated_sound: { type: 'builtin' },
+                      type: 'set_timer_indication'
+                    }],
+                    controls: [],
+                    intent: 'timer_ds.device_timer_indication',
+                    secure: false,
+                    skill: 'timer_ds'
+                  }
+                }
+              })
+            }
+
+            if (!text) {
+              // безымянный таймер — молча, как сток (D15)
+              respond(Buffer.from([]))
+              return
+            }
+
+            backends.tts.synthesize({ text })
+              .then(result => respond(result.voiceOutput))
+              .catch(error => {
+                logger.error('failed to synthesize timer indication: ', error)
+                respond(Buffer.from([]))
+              })
+          })
+          .catch(error => {
+            logger.error('failed to answer get_timer_indication: ', error)
+            respondEmptyPhraseResult(response)
+          })
+        return
       }
-    })
+      case 'get_timers_table': {
+        // колонка ЗАПРАШИВАЕТ таблицу (на старте и после ребута, D3) —
+        // отвечаем полной таблицей без просроченных (D2)
+        withDeviceLock(request.deviceInfo.deviceId, async () => {
+          const device = await storage.getOrCreate(request.deviceInfo.deviceId,
+            getDefaultDeviceConfig())
+          const now = new Date()
+          const removed = pruneExpired(device.config, now)
+          if (removed.length > 0) {
+            await storage.saveConfig(device)
+          }
+          return timersDirective(device.config.timers.items)
+        })
+          .then(directive => {
+            response.status(200).json({
+              qid: generateQueryId(),
+              result: {
+                phrase_id: randomUUID(),
+                phrase_result: {
+                  asr_text: null,
+                  commands: [directive],
+                  controls: [],
+                  intent: 'timer_ds.device_timers_table',
+                  secure: false,
+                  skill: 'timer_ds'
+                }
+              }
+            })
+          })
+          .catch(error => {
+            logger.error('failed to answer get_timers_table: ', error)
+            respondEmptyPhraseResult(response)
+          })
+        return
+      }
+      default: {
+        // start/finish_setup/прочее — пустые команды, снапшот уже сохранён
+        respondEmptyPhraseResult(response)
+      }
+    }
   })
 
   const parametersType = z.object({
@@ -940,4 +1248,22 @@ function getQueryOrThrow (request: Request, id: string): string {
     throw new Error(`no '${id}' in query`)
   }
   return String(field)
+}
+
+// ответ-заглушка для событий без команд (start/finish_setup/неизвестные)
+function respondEmptyPhraseResult (response: Response): void {
+  response.status(200).json({
+    qid: generateQueryId(),
+    result: {
+      phrase_id: randomUUID(),
+      phrase_result: {
+        asr_text: null,
+        commands: [],
+        controls: [],
+        intent: '',
+        secure: false,
+        skill: ''
+      }
+    }
+  })
 }
