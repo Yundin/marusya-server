@@ -956,7 +956,15 @@ export function registerVCApiRoutes (app: Application, server: Server,
       return
     }
 
-    const finished = dialog.handleVoiceChunk(request.body, request.headers['content-type'] ?? 'unknown', chunkNumber)
+    // чанки после закрытия диалога (залипшая фраза, A-4 в DECISIONS.md) —
+    // не роняем роут стек-трейсом, отвечаем «фраза распознана»
+    let finished: boolean
+    try {
+      finished = dialog.handleVoiceChunk(request.body, request.headers['content-type'] ?? 'unknown', chunkNumber)
+    } catch (error) {
+      logger.warn(`voice chunk rejected: ${(error as Error).message}`)
+      finished = true
+    }
 
     response.status(200).json({
       qid: generateQueryId(),
