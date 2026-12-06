@@ -32,6 +32,10 @@ export function addTimer (config: DeviceConfig, input: TimerInput, now: Date): S
     return { ok: false, text: FALLBACK.timerDuration() }
   }
 
+  if (activeTimers(config, now).length >= TIMER_LIMIT) {
+    return { ok: false, text: FALLBACK.timerLimit() }
+  }
+
   const nowSec = Math.floor(now.getTime() / 1000)
   let lastId = 0
   for (const existing of config.timers.items) {

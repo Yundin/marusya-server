@@ -9,6 +9,7 @@ export const FALLBACK = {
   noAlarms: (): string => 'Включённых будильников нет.',
   noRingingAlarm: (): string => 'Сейчас ничего не звонит.',
   noTimers: (): string => 'Активных таймеров нет.',
+  storageUnavailable: (): string => 'Сейчас не могу изменить настройки колонки.',
   timerDuration: (): string => 'Не поняла, на какое время поставить таймер.',
   timerFired: (name: string): string => name ? `Таймер «${name}» сработал` : '',
   timerLimit: (): string => 'Слишком много таймеров, для начала отмените лишние.',

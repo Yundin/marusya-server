@@ -1,11 +1,23 @@
+import z from 'zod'
+
 // Vendored из @v3rt3p/types#1.0.3: в 1.0.15 модуль `@v3rt3p/types/directives`
 // удалён вместе с понятием device-директив в протоколе processor.
+// Новые типы (будильники/таймеры/ночник/дисплей) — наши (capsule-stack).
 export type Directive =
+  | { all?: boolean, hour?: number, minute?: number; type: 'alarmDelete', }
+  | { all?: boolean, index?: number; type: 'timerCancel', }
   | { data: unknown, type: 'customMarusya' }
   | { data: unknown, type: 'customQuasar' }
+  | { day?: 'today' | 'tomorrow', hour: number, minute: number, type: 'alarmSet', weekdays?: number[] }
   | { level: number, type: 'soundSetLevel' }
+  | { minutes?: number, name?: string, seconds?: number; type: 'timerSet', }
+  | { type: 'alarmPostpone' }
   | { type: 'bluetoothDisable' }
   | { type: 'bluetoothEnable' }
+  | { type: 'displayOff' }
+  | { type: 'displayOn' }
+  | { type: 'nightLightDisable' }
+  | { type: 'nightLightEnable' }
   | { type: 'soundLouder' }
   | { type: 'soundQuieter' }
 
@@ -16,8 +28,48 @@ export interface DirectiveFunctionCall {
   name: string
 }
 
+// Зеркала JSON-схем из directive-functions.ts (§4.1 02-implement.md);
+// невалидные аргументы LLM → null (директива отбрасывается).
+const alarmSetArguments = z.strictObject({
+  day: z.enum(['today', 'tomorrow']).optional(),
+  hour: z.number().int().min(0).max(23),
+  minute: z.number().int().min(0).max(59),
+  weekdays: z.array(z.number().int().min(0).max(6)).optional()
+})
+
+const alarmDeleteArguments = z.strictObject({
+  all: z.boolean().optional(),
+  hour: z.number().int().min(0).max(23).optional(),
+  minute: z.number().int().min(0).max(59).optional()
+})
+
+const timerSetArguments = z.strictObject({
+  minutes: z.number().int().min(0).max(1439).optional(),
+  name: z.string().max(200).optional(),
+  seconds: z.number().int().min(0).max(59).optional()
+})
+
+const timerCancelArguments = z.strictObject({
+  all: z.boolean().optional(),
+  index: z.number().int().min(1).max(10).optional()
+})
+
 export function convertToMarusyaCommandDirective (directive: Directive): unknown {
   switch (directive.type) {
+    case 'alarmDelete':
+    case 'alarmPostpone':
+    case 'alarmSet':
+    case 'displayOff':
+    case 'displayOn':
+    case 'nightLightDisable':
+    case 'nightLightEnable':
+    case 'soundLouder':
+    case 'soundQuieter':
+    case 'timerCancel':
+    case 'timerSet': {
+      // применяются в device-commands.ts (нужен конфиг девайса), не тут
+      return null
+    }
     case 'bluetoothDisable': {
       return {
         turn_on: false,
@@ -36,12 +88,6 @@ export function convertToMarusyaCommandDirective (directive: Directive): unknown
     case 'customQuasar': {
       throw new Error('Custom Quasar directives are not supported')
     }
-    case 'soundLouder': {
-      return null
-    }
-    case 'soundQuieter': {
-      return null
-    }
     case 'soundSetLevel': {
       return {
         level: directive.level * 10,
@@ -55,11 +101,44 @@ export function convertToMarusyaCommandDirective (directive: Directive): unknown
 // null — неизвестное имя или невалидные аргументы (директива отбрасывается).
 export function directiveCallToDirective (call: DirectiveFunctionCall): Directive | null {
   switch (call.name) {
+    case 'alarmDelete': {
+      const parsed = alarmDeleteArguments.safeParse(call.arguments)
+      if (!parsed.success) {
+        return null
+      }
+      if (parsed.data.all !== true && (parsed.data.hour === undefined || parsed.data.minute === undefined)) {
+        return null
+      }
+      return {
+        type: 'alarmDelete',
+        ...(parsed.data.all === undefined ? {} : { all: parsed.data.all }),
+        ...(parsed.data.hour === undefined ? {} : { hour: parsed.data.hour }),
+        ...(parsed.data.minute === undefined ? {} : { minute: parsed.data.minute })
+      }
+    }
+    case 'alarmPostpone':
     case 'bluetoothDisable':
     case 'bluetoothEnable':
+    case 'displayOff':
+    case 'displayOn':
+    case 'nightLightDisable':
+    case 'nightLightEnable':
     case 'soundLouder':
     case 'soundQuieter': {
       return { type: call.name }
+    }
+    case 'alarmSet': {
+      const parsed = alarmSetArguments.safeParse(call.arguments)
+      if (!parsed.success) {
+        return null
+      }
+      return {
+        type: 'alarmSet',
+        ...(parsed.data.day === undefined ? {} : { day: parsed.data.day }),
+        hour: parsed.data.hour,
+        minute: parsed.data.minute,
+        ...(parsed.data.weekdays === undefined ? {} : { weekdays: parsed.data.weekdays })
+      }
     }
     case 'soundSetLevel': {
       const arguments_ = call.arguments as null | undefined | { level?: unknown }
@@ -71,6 +150,29 @@ export function directiveCallToDirective (call: DirectiveFunctionCall): Directiv
       return {
         level: Math.min(10, Math.max(0, Math.round(arguments_.level))),
         type: 'soundSetLevel'
+      }
+    }
+    case 'timerCancel': {
+      const parsed = timerCancelArguments.safeParse(call.arguments)
+      if (!parsed.success || (parsed.data.all !== true && parsed.data.index === undefined)) {
+        return null
+      }
+      return {
+        type: 'timerCancel',
+        ...(parsed.data.all === undefined ? {} : { all: parsed.data.all }),
+        ...(parsed.data.index === undefined ? {} : { index: parsed.data.index })
+      }
+    }
+    case 'timerSet': {
+      const parsed = timerSetArguments.safeParse(call.arguments)
+      if (!parsed.success) {
+        return null
+      }
+      return {
+        type: 'timerSet',
+        ...(parsed.data.minutes === undefined ? {} : { minutes: parsed.data.minutes }),
+        ...(parsed.data.name === undefined ? {} : { name: parsed.data.name }),
+        ...(parsed.data.seconds === undefined ? {} : { seconds: parsed.data.seconds })
       }
     }
     default: {

@@ -6,13 +6,12 @@ import z from 'zod'
 
 import { AudioMetadataBackend, ProcessorBackend, STTBackend, TTSBackend } from './backend/backend'
 import { convertContentPrivacyConfig, convertGeneralConfig, convertNightModeConfig, convertSafeModeConfig, convertSpotifyConfig, convertStereoConfig, convertTelegramConfig, convertVkCallsConfig } from './config'
+import { DeviceRuntime } from './device-state'
 import { Dialog, DialogResult } from './dialog'
-import { Directive } from './directives'
 import { getLogger } from './logger'
 import { getBoundary, parse } from './multipart'
-import { DeviceInfo, DeviceStorage } from './storage/database'
+import { DeviceStorage } from './storage/database'
 import { getDefaultDeviceConfig } from './storage/defaults'
-import { RequestDeviceInfo } from './types'
 
 enum VCConnectionMessageType {
   ACK = 1,
@@ -115,8 +114,11 @@ export class VCConnection {
 }
 
 export function registerVCApiRoutes (app: Application, server: Server,
-  storage: DeviceStorage, backends: VCApiBackends): VCRouter {
+  storage: DeviceStorage, backends: VCApiBackends, runtime: DeviceRuntime): VCRouter {
   const logger = getLogger()
+
+  // объявлен раньше обработчиков (грабли §8 02-implement.md)
+  const streamIdToSpeechMap: Map<string, Buffer> = new Map()
 
   app.get('/account/settings/v1/reminders', (request, response) => {
     if (!request.deviceInfo) {
@@ -516,7 +518,12 @@ export function registerVCApiRoutes (app: Application, server: Server,
     }
 
     const dialog = dialogIdToDialogMap.get(dialogId) ?? (() => {
-      const newDialog = new Dialog(backends)
+      const newDialog = new Dialog({
+        ...backends,
+        deviceId: request.deviceInfo.deviceId,
+        runtime,
+        storage
+      })
       newDialog.init()
       return newDialog
     })()
@@ -578,7 +585,12 @@ export function registerVCApiRoutes (app: Application, server: Server,
     }
 
     const dialog = dialogIdToDialogMap.get(dialogId) ?? (() => {
-      const newDialog = new Dialog(backends)
+      const newDialog = new Dialog({
+        ...backends,
+        deviceId: request.deviceInfo.deviceId,
+        runtime,
+        storage
+      })
       newDialog.init()
       return newDialog
     })()
@@ -686,19 +698,18 @@ export function registerVCApiRoutes (app: Application, server: Server,
 
     let commands: unknown[] = []
     try {
-      const device = await storage.getOrCreate(request.deviceInfo.deviceId,
-        getDefaultDeviceConfig())
-
-      commands = (await Promise.all(parts.map(async (part, index) => {
+      const chunkLists = await Promise.all(parts.map(async (part, index) => {
         const isLast = index === parts.length - 1
-        const built = await buildDeviceDirectives(part.directives, request.deviceInfo!, device)
-
-        const chunkCommands: unknown[] = [...built]
+        const chunkCommands: unknown[] = [...part.commands]
 
         if (part.text !== null) {
           const streamId = randomUUID()
           streamIdToSpeechMap.set(streamId, part.speech)
+          // вывод на дисплей перед tts (00-context.md §6.3)
           chunkCommands.push({
+            text: part.text,
+            type: 'text'
+          }, {
             blocking: true,
             encoder: 'opus',
             encoder_bitrate: null,
@@ -727,7 +738,8 @@ export function registerVCApiRoutes (app: Application, server: Server,
         }
 
         return chunkCommands
-      }))).flat()
+      }))
+      commands = chunkLists.flat()
     } catch (error) {
       logger.error('failed to build phrase result: ', error)
     }
@@ -765,95 +777,8 @@ export function registerVCApiRoutes (app: Application, server: Server,
     response.status(500).end()
   })
 
-  const streamIdToSpeechMap: Map<string, Buffer> = new Map()
-
-  /**
-   * Преобразует директивы processor'а в команды колонки (volume, bluetooth, custom).
-   * Общая для /phrase/commands и /phrase/result.
-   */
-  async function buildDeviceDirectives (directiveList: Directive[], deviceInfo: RequestDeviceInfo,
-    device: DeviceInfo): Promise<unknown[]> {
-    const directives: unknown[] = []
-
-    let needConfigUpdate = false
-
-    for (const directive of directiveList) {
-      switch (directive.type) {
-        case 'bluetoothDisable': {
-          directives.push({
-            turn_on: false,
-            type: 'bluetooth_pair'
-          })
-          break
-        }
-        case 'bluetoothEnable': {
-          directives.push({
-            turn_on: true,
-            type: 'bluetooth_pair'
-          })
-          break
-        }
-        case 'customMarusya': {
-          directives.push(directive.data)
-          break
-        }
-        case 'customQuasar': {
-          continue
-        }
-        case 'soundLouder': {
-          needConfigUpdate = true
-          device.config.settings.general.masterVolume =
-            Math.min(100, device.config.settings.general.masterVolume + 10)
-          device.config.settings.general.revision++
-          storage.saveConfig(device)
-            .then(() => logger.debug('config saved'))
-            .catch(error => logger.error('failed to save config: ', error))
-          directives.push({
-            level: device.config.settings.general.masterVolume,
-            type: 'volume_control'
-          })
-          break
-        }
-        case 'soundQuieter': {
-          needConfigUpdate = true
-          device.config.settings.general.masterVolume =
-            Math.max(10, device.config.settings.general.masterVolume - 10)
-          device.config.settings.general.revision++
-          storage.saveConfig(device)
-            .then(() => logger.debug('config saved'))
-            .catch(error => logger.error('failed to save config: ', error))
-          directives.push({
-            level: device.config.settings.general.masterVolume,
-            type: 'volume_control'
-          })
-          break
-        }
-        case 'soundSetLevel': {
-          needConfigUpdate = true
-          device.config.settings.general.masterVolume = directive.level * 10
-          device.config.settings.general.revision++
-          storage.saveConfig(device)
-            .then(() => logger.debug('config saved'))
-            .catch(error => logger.error('failed to save config: ', error))
-          directives.push({
-            level: device.config.settings.general.masterVolume,
-            type: 'volume_control'
-          })
-          continue
-        }
-      }
-    }
-
-    if (needConfigUpdate) {
-      directives.push({
-        settings: convertGeneralConfig(deviceInfo.deviceId, device.name, device.config.settings.general),
-        type: 'general_settings_v1'
-      })
-    }
-
-    return directives
-  }
-
+  // Колонка этот маршрут не использует (весь ответ — в /phrase/result),
+  // но оставляем рабочим (§4.5 02-implement.md).
   app.post('/phrase/commands', (request, response) => {
     if (!request.deviceInfo) {
       response.status(500).end()
@@ -899,33 +824,33 @@ export function registerVCApiRoutes (app: Application, server: Server,
       return
     }
 
-    const streamId = randomUUID()
-    streamIdToSpeechMap.set(streamId, result.speech)
-
     if (result.finished && !result.shouldListen) {
       dialog.close()
       dialogIdToDialogMap.delete(dialogId)
       deviceIdToActiveDialogIdMap.delete(request.deviceInfo.deviceId)
     }
 
-    storage.getOrCreate(request.deviceInfo.deviceId,
-      getDefaultDeviceConfig())
-      .then(async device => {
-        const directives = await buildDeviceDirectives(result.directives, request.deviceInfo!, device)
-
-        response.status(200).json({
-          qid: generateQueryId(),
-          result: {
-            ...(result.finished
-              ? {}
-              : {
-                  page_token: `${phraseId}/${randomUUID()}`
-                }),
-            commands: [
-              ...directives,
-              ...(result.text === null
-                ? []
-                : [{
+    response.status(200).json({
+      qid: generateQueryId(),
+      result: {
+        ...(result.finished
+          ? {}
+          : {
+              page_token: `${phraseId}/${randomUUID()}`
+            }),
+        commands: [
+          ...result.commands,
+          ...(result.text === null
+            ? []
+            : (() => {
+                const streamId = randomUUID()
+                streamIdToSpeechMap.set(streamId, result.speech)
+                return [
+                  {
+                    text: result.text,
+                    type: 'text'
+                  },
+                  {
                     blocking: true,
                     encoder: 'opus',
                     encoder_bitrate: null,
@@ -940,27 +865,24 @@ export function registerVCApiRoutes (app: Application, server: Server,
                     stream_id: streamId,
                     text: result.text,
                     type: 'tts'
-                  }]),
-              ...(result.finished && result.shouldListen
-                ? [
-                    {
-                      blocking: true,
-                      callback_data: JSON.stringify({
-                        dialogId
-                      }),
-                      min_waiting_time: 4,
-                      mute_activation_sound: false,
-                      type: 'listen'
-                    }
-                  ]
-                : [])],
-          }
-        })
-      })
-      .catch(error => {
-        logger.error('failed to fetch config: ', error)
-        response.status(500).end()
-      })
+                  }
+                ]
+              })()),
+          ...(result.finished && result.shouldListen
+            ? [
+                {
+                  blocking: true,
+                  callback_data: JSON.stringify({
+                    dialogId
+                  }),
+                  min_waiting_time: 4,
+                  mute_activation_sound: false,
+                  type: 'listen'
+                }
+              ]
+            : [])]
+      }
+    })
   })
 
   const wsServer = new WebSocketServer({

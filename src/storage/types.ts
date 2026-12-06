@@ -196,8 +196,8 @@ function transform (schema: z.ZodType): {
 
 export const deviceConfig = deepDefault(rawDeviceConfig)
 
-export type DeviceConfig = z.infer<typeof deviceConfig>
-
 export type Alarm = DeviceConfig['settings']['alarms']['items'][number]
+
+export type DeviceConfig = z.infer<typeof deviceConfig>
 
 export type Timer = DeviceConfig['timers']['items'][number]
