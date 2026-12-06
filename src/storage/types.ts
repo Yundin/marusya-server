@@ -6,6 +6,17 @@ const rawDeviceConfig = z.object({
     vkDomain: z.string().default('notvk.notcom')
   }),
   settings: z.object({
+    alarms: z.object({
+      items: z.array(z.object({
+        alarmTime: z.number().int().min(0).max(86_399).default(0),
+        enabled: z.boolean().default(false),
+        firstTime: z.number().int().default(0),
+        id: z.uuid().default(randomUUID),
+        revision: z.number().int().default(0),
+        weekdays: z.array(z.number().int().min(0).max(6)).default([])
+      })).default([]),
+      revision: z.number().int().default(0)
+    }),
     contentPrivacy: z.object({
       calendar: z.boolean().default(false),
       mail: z.boolean().default(false),
@@ -41,6 +52,14 @@ const rawDeviceConfig = z.object({
       speakerCallsAvailable: z.boolean().default(true),
       timezone: z.string().default('Europe/Moscow'),
       upnpDiscovery: z.boolean().default(false)
+    }),
+    nightLight: z.object({
+      color: z.string().default('orange'),
+      enabled: z.boolean().default(false),
+      id: z.uuid().default(randomUUID),
+      mode: z.string().default('static'),
+      revision: z.number().int().default(0),
+      speed: z.number().int().min(0).max(100).default(50)
     }),
     nightMode: z.object({
       enabled: z.boolean().default(false),
@@ -85,6 +104,14 @@ const rawDeviceConfig = z.object({
       ringVolume: z.number().default(40),
       speechVolume: z.number().default(40)
     }),
+  }),
+  timers: z.object({
+    items: z.array(z.object({
+      durationSec: z.number().int().positive().default(60),
+      endsAt: z.number().default(0),
+      id: z.number().int().default(0),
+      name: z.string().default('')
+    })).default([])
   }),
   vkAccountInfo: z.object({
     accessToken: z.string().default(`vk1.a.${randomBytes(32).toString('hex')}`),
@@ -170,3 +197,7 @@ function transform (schema: z.ZodType): {
 export const deviceConfig = deepDefault(rawDeviceConfig)
 
 export type DeviceConfig = z.infer<typeof deviceConfig>
+
+export type Alarm = DeviceConfig['settings']['alarms']['items'][number]
+
+export type Timer = DeviceConfig['timers']['items'][number]

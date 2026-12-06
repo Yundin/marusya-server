@@ -7,6 +7,7 @@ const environmentType = z.object({
   AUDIO_METADATA_URLS: z.string().default('http://speaker-identifier:9010/audio-metadata').transform(urls => urls.split(',').filter(Boolean)),
 
   DATABASE_URL: z.string().default(''),
+  DEVICE_TIMEZONE: z.string().default('Asia/Yerevan'),
   PORT: z.string().default('666').transform(Number),
   SQLITE_PATH: z.string().default(''),
 
