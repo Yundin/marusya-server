@@ -1,5 +1,7 @@
 import z from 'zod'
 
+import { getLogger } from './logger'
+
 // Vendored из @v3rt3p/types#1.0.3: в 1.0.15 модуль `@v3rt3p/types/directives`
 // удалён вместе с понятием device-директив в протоколе processor.
 // Новые типы (будильники/таймеры/ночник/дисплей) — наши (capsule-stack).
@@ -100,6 +102,16 @@ export function convertToMarusyaCommandDirective (directive: Directive): unknown
 // Конвертация вызова функции-директивы в device-директиву для vc-api.
 // null — неизвестное имя или невалидные аргументы (директива отбрасывается).
 export function directiveCallToDirective (call: DirectiveFunctionCall): Directive | null {
+  const directive = directiveCallToDirectiveParsed(call)
+  if (directive === null) {
+    // Раньше молча: «Удалила все будильники» при отброшенной директиве
+    // было неотличимо от успешной (инцидент 06–07.12.2026)
+    getLogger().warn(`dropped invalid LLM directive call: ${call.name} args=${JSON.stringify(call.arguments)}`)
+  }
+  return directive
+}
+
+function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive | null {
   switch (call.name) {
     case 'alarmDelete': {
       const parsed = alarmDeleteArguments.safeParse(call.arguments)
