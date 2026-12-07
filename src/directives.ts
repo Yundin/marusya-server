@@ -13,7 +13,6 @@ export type Directive =
   | { day?: 'today' | 'tomorrow', hour?: number, minute?: number, type: 'alarmSet', weekdays?: number[] }
   | { level: number, type: 'soundSetLevel' }
   | { minutes?: number, name?: string, seconds?: number; type: 'timerSet', }
-  | { type: 'alarmPostpone' }
   | { type: 'bluetoothDisable' }
   | { type: 'bluetoothEnable' }
   | { type: 'displayOff' }
@@ -61,7 +60,6 @@ const timerCancelArguments = z.strictObject({
 export function convertToMarusyaCommandDirective (directive: Directive): unknown {
   switch (directive.type) {
     case 'alarmDelete':
-    case 'alarmPostpone':
     case 'alarmSet':
     case 'displayOff':
     case 'displayOn':
@@ -129,7 +127,6 @@ function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive
         ...(parsed.data.minute === undefined ? {} : { minute: parsed.data.minute })
       }
     }
-    case 'alarmPostpone':
     case 'bluetoothDisable':
     case 'bluetoothEnable':
     case 'displayOff':

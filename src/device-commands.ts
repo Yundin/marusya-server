@@ -6,7 +6,7 @@
 import { convertGeneralConfig } from './config'
 import { Directive } from './directives'
 import { getLogger } from './logger'
-import { alarmsDirective, createAlarm, disableAlarms, postponeAlarm } from './skills/alarms'
+import { alarmsDirective, createAlarm, disableAlarms } from './skills/alarms'
 import { FALLBACK } from './skills/speech'
 import { addTimer, cancelTimers, pruneExpired, timersDirective } from './skills/timers'
 import { DeviceInfo, DeviceStorage } from './storage/database'
@@ -39,7 +39,6 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
   for (const directive of directives) {
     switch (directive.type) {
       case 'alarmDelete':
-      case 'alarmPostpone':
       case 'alarmSet':
       case 'displayOff':
       case 'displayOn':
@@ -109,15 +108,6 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
           ...(directive.hour === undefined ? {} : { hour: directive.hour }),
           ...(directive.minute === undefined ? {} : { minute: directive.minute })
         }, now)
-        if (!result.ok) {
-          state.textOverride = result.text
-          break
-        }
-        state.commands.push(alarmsDirective(config, now))
-        break
-      }
-      case 'alarmPostpone': {
-        const result = postponeAlarm(config, now)
         if (!result.ok) {
           state.textOverride = result.text
           break

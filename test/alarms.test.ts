@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { alarmsDirective, createAlarm, disableAlarms, expireOneShotAlarms, postponeAlarm } from '../src/skills/alarms'
+import { alarmsDirective, createAlarm, disableAlarms, expireOneShotAlarms } from '../src/skills/alarms'
 import { getDefaultDeviceConfig } from '../src/storage/defaults'
 import { Alarm, DeviceConfig } from '../src/storage/types'
 
@@ -161,53 +161,6 @@ describe('expireOneShotAlarms', () => {
     const expired = expireOneShotAlarms(config, at('2026-11-26T05:03:00Z'))
     assert.strictEqual(expired.length, 0)
     assert.strictEqual(config.settings.alarms.items[0]?.enabled, true)
-  })
-})
-
-describe('postponeAlarm (D5)', () => {
-  it('разовый звенящий (enabled) сдвигается на +540 с', () => {
-    const now = at('2026-11-26T05:00:30Z') // звонок был 05:00:00 local 09:00
-    const firstTime = Date.UTC(2026, 10, 26, 5, 0, 0) / 1000
-    const config = configWithAlarms([{ alarmTime: 32_400, enabled: true, firstTime }])
-    const result = postponeAlarm(config, now)
-    assert.ok(result.ok)
-    assert.strictEqual(result.value.snoozedUntil, Date.UTC(2026, 10, 26, 5, 9, 30) / 1000)
-    assert.strictEqual(config.settings.alarms.items[0]?.enabled, true)
-    assert.strictEqual(config.settings.alarms.items[0]?.firstTime, result.value.snoozedUntil)
-  })
-
-  it('разовый, уже отключённый колонкой (PUT, D4) — реанимируется сдвигом', () => {
-    const now = at('2026-11-26T05:00:40Z')
-    const firstTime = Date.UTC(2026, 10, 26, 5, 0, 0) / 1000
-    const config = configWithAlarms([{ alarmTime: 32_400, enabled: false, firstTime }])
-    const result = postponeAlarm(config, now)
-    assert.ok(result.ok)
-    assert.strictEqual(config.settings.alarms.items[0]?.enabled, true)
-    assert.strictEqual(config.settings.alarms.items[0]?.firstTime, Date.UTC(2026, 10, 26, 5, 9, 40) / 1000)
-  })
-
-  it('повторяющийся не трогается, создаётся временная разовая', () => {
-    // 09:00 по будням, сейчас понедельник 09:00:20 local (05:00:20 UTC)
-    const now = at('2026-11-30T05:00:20Z')
-    const config = configWithAlarms([{ alarmTime: 32_400, enabled: true, weekdays: [1, 2, 3, 4, 5] }])
-    const result = postponeAlarm(config, now)
-    assert.ok(result.ok)
-    const repeating = config.settings.alarms.items.find(alarm => alarm.weekdays.length > 0)
-    assert.strictEqual(repeating?.enabled, true)
-    assert.strictEqual(repeating?.firstTime, 0)
-    const snooze = config.settings.alarms.items.find(alarm => alarm.weekdays.length === 0 && alarm.enabled)
-    assert.ok(snooze)
-    assert.strictEqual(snooze.firstTime, Date.UTC(2026, 10, 30, 5, 9, 20) / 1000)
-  })
-
-  it('ничего не звонит → ok: false', () => {
-    const config = configWithAlarms([
-      { alarmTime: 32_400, enabled: true, firstTime: Date.UTC(2026, 10, 26, 5, 0, 0) / 1000 },
-      { alarmTime: 36_000, enabled: true, weekdays: [1] }
-    ])
-    const result = postponeAlarm(config, at('2026-11-26T12:00:00Z')) // 16:00 local — мимо окна
-    assert.ok(!result.ok)
-    assert.ok(result.text.length > 0)
   })
 })
 

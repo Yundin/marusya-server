@@ -2,8 +2,9 @@
  * Функции-директивы, доступные LLM через processor (передаются в prepare).
  * Имена обязаны совпадать с типами Directive, которые device-commands.ts умеет
  * применять к конфигу/командам колонки, а directives.ts — валидировать.
- * Схемы — из specs/full-feature-set/02-implement.md §4.1 с поправками DECISIONS.md:
- * без alarmEnable (D9 — «включи будильник» = alarmSet), с alarmPostpone (D5).
+ * Схемы — из specs/full-feature-set/02-implement.md §4.1 с поправкой DECISIONS.md:
+ * без alarmEnable (D9 — «включи будильник» = alarmSet). «Отложи» — это alarmSet
+ * на now + X минут, отдельной функции больше нет.
  */
 export interface DirectiveFunctionInfo {
   arguments: unknown
@@ -24,14 +25,6 @@ export const MARUSYA_DIRECTIVE_FUNCTIONS: DirectiveFunctions = {
       type: 'object'
     },
     description: 'Удалить (выключить) будильник на указанное время или все будильники.'
-  },
-  alarmPostpone: {
-    arguments: {
-      additionalProperties: false,
-      properties: {},
-      type: 'object'
-    },
-    description: 'Отложить звонящий (или только что звеневший) будильник на 9 минут.'
   },
   alarmSet: {
     arguments: {

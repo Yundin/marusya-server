@@ -8,7 +8,6 @@ export const FALLBACK = {
   alarmTimeMissing: (): string => 'Не поняла, на какое время поставить будильник.',
   alarmTimePassed: (hhmm: string): string => `${hhmm} сегодня уже прошло.`,
   noAlarms: (): string => 'Включённых будильников нет.',
-  noRingingAlarm: (): string => 'Сейчас ничего не звонит.',
   noTimers: (): string => 'Активных таймеров нет.',
   storageUnavailable: (): string => 'Сейчас не могу изменить настройки колонки.',
   timerDuration: (): string => 'Не поняла, на какое время поставить таймер.',

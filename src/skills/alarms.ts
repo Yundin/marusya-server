@@ -1,5 +1,6 @@
 // Будильники: чистая логика поверх DeviceConfig (specs/full-feature-set/02-implement.md §3.3
-// с поправками 1–2 из DECISIONS.md: без enableAlarm (D9), с postponeAlarm (D5)).
+// с поправкой 1 из DECISIONS.md: без enableAlarm (D9)). «Отложи» (бывший D5)
+// выпилен: «отложи на X минут» = alarmSet(now + X), см. промпт.
 // Все вычисления времени — в поясе девайса.
 
 import { randomUUID } from 'node:crypto'
@@ -21,11 +22,6 @@ export const MAX_ENABLED_ALARMS = 25
 
 // «История» выключенных записей, как у стока, но не более 20 (§3.3)
 const MAX_DISABLED_RECORDS = 20
-
-// Отложить будильник на (D5, решение владельца)
-export const ALARM_SNOOZE_SEC = 540
-
-const ALARM_RECENT_WINDOW_SEC = 15 * 60
 
 // Директива всегда несёт ПОЛНЫЙ список (00-context.md §6.2); updated одинаковый
 // у всех записей, как у стока.
@@ -201,65 +197,6 @@ export function expireOneShotAlarms (config: DeviceConfig, now: Date): Alarm[] {
   }
 
   return expired
-}
-
-// «Отложи будильник» (D5): ищет звенящий/только что звеневший — разовый
-// с firstTime в окне [now − 15 мин, now + 1 мин] (включая уже отключённый
-// колонкой по PUT — D4), либо повторяющийся, чьё срабатывание в этом окне.
-// Разовый сдвигается на ALARM_SNOOZE_SEC, для повторяющегося создаётся
-// временная разовая запись; сама повторяющаяся не трогается.
-export function postponeAlarm (config: DeviceConfig, now: Date): SkillResult<{ alarm: Alarm, snoozedUntil: number }> {
-  const counter = revisionCounter(config)
-  const tz = config.settings.general.timezone
-  const nowSec = Math.floor(now.getTime() / 1000)
-  const windowStart = nowSec - ALARM_RECENT_WINDOW_SEC
-  const windowEnd = nowSec + 60
-
-  const inWindow = (epochSec: number): boolean => epochSec > windowStart && epochSec <= windowEnd
-
-  const oneShots = config.settings.alarms.items
-    .filter(alarm => alarm.weekdays.length === 0 && alarm.firstTime > 0 && inWindow(alarm.firstTime))
-    .toSorted((left, right) => right.firstTime - left.firstTime)
-  const oneShot = oneShots.find(alarm => alarm.enabled) ?? oneShots[0]
-
-  const today = zonedTime(now, tz)
-
-  const repeating = config.settings.alarms.items.find(alarm => {
-    if (alarm.weekdays.length === 0 || !alarm.enabled) {
-      return false
-    }
-    const todayRing = localEpoch(tz, today.year, today.month, today.day,
-      Math.floor(alarm.alarmTime / 3600), Math.floor(alarm.alarmTime / 60) % 60, alarm.alarmTime % 60)
-    return inWindow(todayRing) || nextOccurrence(tz, alarm.alarmTime, alarm.weekdays, now) <= windowEnd
-  })
-
-  if (!oneShot && !repeating) {
-    return { ok: false, text: FALLBACK.noRingingAlarm() }
-  }
-
-  if (oneShot) {
-    const snoozedUntil = nowSec + ALARM_SNOOZE_SEC
-    oneShot.firstTime = snoozedUntil
-    oneShot.enabled = true
-    oneShot.revision = counter()
-    pruneDisabledHistory(config)
-    return { ok: true, value: { alarm: oneShot, snoozedUntil } }
-  }
-
-  const snoozedUntil = nowSec + ALARM_SNOOZE_SEC
-  const ringTime = zonedTime(new Date(snoozedUntil * 1000), tz)
-  const snoozeAlarm: Alarm = {
-    alarmTime: ringTime.hour * 3600 + ringTime.minute * 60 + ringTime.second,
-    enabled: true,
-    firstTime: snoozedUntil,
-    id: randomUUID(),
-    revision: counter(),
-    weekdays: []
-  }
-  config.settings.alarms.items.push(snoozeAlarm)
-  pruneDisabledHistory(config)
-
-  return { ok: true, value: { alarm: snoozeAlarm, snoozedUntil } }
 }
 
 function describeWeekdays (weekdays: number[]): string {

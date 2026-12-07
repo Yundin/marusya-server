@@ -61,8 +61,8 @@ describe('directiveCallToDirective', () => {
     assert.ok(cancelByIndex)
   })
 
-  it('функции без аргументов: bluetooth/ночник/дисплей/alarmPostpone', () => {
-    for (const name of ['alarmPostpone', 'bluetoothDisable', 'bluetoothEnable', 'displayOff',
+  it('функции без аргументов: bluetooth/ночник/дисплей', () => {
+    for (const name of ['bluetoothDisable', 'bluetoothEnable', 'displayOff',
       'displayOn', 'nightLightDisable', 'nightLightEnable', 'soundLouder', 'soundQuieter']) {
       const directive = directiveCallToDirective({ arguments: {}, name })
       assert.ok(directive, name)
