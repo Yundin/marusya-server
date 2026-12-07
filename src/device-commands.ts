@@ -108,7 +108,7 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
           ...(directive.all === undefined ? {} : { all: directive.all }),
           ...(directive.hour === undefined ? {} : { hour: directive.hour }),
           ...(directive.minute === undefined ? {} : { minute: directive.minute })
-        })
+        }, now)
         if (!result.ok) {
           state.textOverride = result.text
           break
@@ -128,8 +128,8 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
       case 'alarmSet': {
         const result = createAlarm(config, {
           ...(directive.day === undefined ? {} : { day: directive.day }),
-          hour: directive.hour,
-          minute: directive.minute,
+          ...(directive.hour === undefined ? {} : { hour: directive.hour }),
+          ...(directive.minute === undefined ? {} : { minute: directive.minute }),
           ...(directive.weekdays === undefined ? {} : { weekdays: directive.weekdays })
         }, now)
         if (!result.ok) {

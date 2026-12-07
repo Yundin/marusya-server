@@ -10,8 +10,8 @@ import { describeDate, formatClock, localEpoch, nextOccurrence, WEEKDAYS_SHORT, 
 
 export interface AlarmInput {
   day?: 'today' | 'tomorrow'
-  hour: number
-  minute: number
+  hour?: number
+  minute?: number
   weekdays?: number[]
 }
 
@@ -56,9 +56,16 @@ export function alarmToWire (alarm: Alarm, updatedSec?: number): Record<string, 
 // либо ближайшее будущее наступление. Дубликат среди включённых — created: false.
 export function createAlarm (config: DeviceConfig, input: AlarmInput, now: Date):
 SkillResult<{ alarm: Alarm, created: boolean }> {
+  if (input.hour === undefined || input.minute === undefined) {
+    // Валидация директивы пропускает вызов без времени — отвечаем честным
+    // вопросом вместо отброса директивы с ложным «Ставлю будильник»
+    return { ok: false, text: FALLBACK.alarmTimeMissing() }
+  }
+  const hour = input.hour
+  const minute = input.minute
   const counter = revisionCounter(config)
   const tz = config.settings.general.timezone
-  const alarmTime = enabledAlarmTimeSec(input.hour, input.minute)
+  const alarmTime = enabledAlarmTimeSec(hour, minute)
   const nowSec = Math.floor(now.getTime() / 1000)
   const weekdays = input.weekdays === undefined || input.weekdays.length === 0
     ? []
@@ -71,7 +78,7 @@ SkillResult<{ alarm: Alarm, created: boolean }> {
   if (weekdays.length === 0) {
     const today = zonedTime(now, tz)
     if (input.day === 'today') {
-      firstTime = localEpoch(tz, today.year, today.month, today.day, input.hour, input.minute, 0)
+      firstTime = localEpoch(tz, today.year, today.month, today.day, hour, minute, 0)
       if (firstTime <= nowSec) {
         return {
           ok: false,
@@ -79,7 +86,7 @@ SkillResult<{ alarm: Alarm, created: boolean }> {
         }
       }
     } else if (input.day === 'tomorrow') {
-      firstTime = localEpoch(tz, today.year, today.month, today.day + 1, input.hour, input.minute, 0)
+      firstTime = localEpoch(tz, today.year, today.month, today.day + 1, hour, minute, 0)
     } else {
       firstTime = nextOccurrence(tz, alarmTime, [], now)
     }
@@ -136,8 +143,8 @@ export function describeAlarms (config: DeviceConfig, now: Date): string {
   return parts.join('; ')
 }
 
-export function disableAlarms (config: DeviceConfig, input: { all?: boolean, hour?: number, minute?: number }):
-SkillResult<{ disabled: Alarm[] }> {
+export function disableAlarms (config: DeviceConfig, input: { all?: boolean, hour?: number, minute?: number },
+  now = new Date()): SkillResult<{ disabled: Alarm[] }> {
   const counter = revisionCounter(config)
   const enabledItems = config.settings.alarms.items.filter(alarm => alarm.enabled)
 
@@ -147,18 +154,24 @@ SkillResult<{ disabled: Alarm[] }> {
   } else if (input.hour !== undefined && input.minute !== undefined) {
     const alarmTime = enabledAlarmTimeSec(input.hour, input.minute)
     targets = enabledItems.filter(alarm => alarm.alarmTime === alarmTime)
+  } else if (enabledItems.length === 1) {
+    // «Выключи будильник» без времени при ровно одном включённом — выключаем
+    // его (симметрично single-timer фолбэку в cancelTimers); LLM-подтверждение
+    // остаётся правдой вместо ложного при отброшенной директиве
+    targets = enabledItems
   } else {
     targets = []
   }
 
   if (targets.length === 0) {
-    if (input.all === true) {
+    if (input.hour !== undefined && input.minute !== undefined) {
+      const hhmm = formatClock(enabledAlarmTimeSec(input.hour, input.minute))
+      return { ok: false, text: FALLBACK.alarmNotFound(hhmm) }
+    }
+    if (enabledItems.length === 0) {
       return { ok: false, text: FALLBACK.noAlarms() }
     }
-    const hhmm = input.hour !== undefined && input.minute !== undefined
-      ? formatClock(enabledAlarmTimeSec(input.hour, input.minute))
-      : '??:??'
-    return { ok: false, text: FALLBACK.alarmNotFound(hhmm) }
+    return { ok: false, text: FALLBACK.whichAlarm(describeAlarms(config, now)) }
   }
 
   for (const alarm of targets) {

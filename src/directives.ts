@@ -10,7 +10,7 @@ export type Directive =
   | { all?: boolean, index?: number; type: 'timerCancel', }
   | { data: unknown, type: 'customMarusya' }
   | { data: unknown, type: 'customQuasar' }
-  | { day?: 'today' | 'tomorrow', hour: number, minute: number, type: 'alarmSet', weekdays?: number[] }
+  | { day?: 'today' | 'tomorrow', hour?: number, minute?: number, type: 'alarmSet', weekdays?: number[] }
   | { level: number, type: 'soundSetLevel' }
   | { minutes?: number, name?: string, seconds?: number; type: 'timerSet', }
   | { type: 'alarmPostpone' }
@@ -34,8 +34,10 @@ export interface DirectiveFunctionCall {
 // невалидные аргументы LLM → null (директива отбрасывается).
 const alarmSetArguments = z.strictObject({
   day: z.enum(['today', 'tomorrow']).optional(),
-  hour: z.number().int().min(0).max(23),
-  minute: z.number().int().min(0).max(59),
+  // hour/minute опциональны: {} доходит до createAlarm и получает честный
+  // «На какое время?» вместо молчаливого отброса с ложным «Ставлю будильник»
+  hour: z.number().int().min(0).max(23).optional(),
+  minute: z.number().int().min(0).max(59).optional(),
   weekdays: z.array(z.number().int().min(0).max(6)).optional()
 })
 
@@ -118,9 +120,8 @@ function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive
       if (!parsed.success) {
         return null
       }
-      if (parsed.data.all !== true && (parsed.data.hour === undefined || parsed.data.minute === undefined)) {
-        return null
-      }
+      // без all/hour+minute — не отбрасываем: disableAlarms сам выключит
+      // единственный включённый или честно спросит/откажет
       return {
         type: 'alarmDelete',
         ...(parsed.data.all === undefined ? {} : { all: parsed.data.all }),
@@ -147,8 +148,11 @@ function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive
       return {
         type: 'alarmSet',
         ...(parsed.data.day === undefined ? {} : { day: parsed.data.day }),
-        hour: parsed.data.hour,
-        minute: parsed.data.minute,
+        // «на семь» без минут — трактуем как :00; совсем без времени —
+        // пропускаем, createAlarm ответит «На какое время?»
+        ...(parsed.data.hour === undefined
+          ? {}
+          : { hour: parsed.data.hour, minute: parsed.data.minute ?? 0 }),
         ...(parsed.data.weekdays === undefined ? {} : { weekdays: parsed.data.weekdays })
       }
     }
@@ -166,9 +170,11 @@ function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive
     }
     case 'timerCancel': {
       const parsed = timerCancelArguments.safeParse(call.arguments)
-      if (!parsed.success || (parsed.data.all !== true && parsed.data.index === undefined)) {
+      if (!parsed.success) {
         return null
       }
+      // без all/index — не отбрасываем: cancelTimers отменит единственный
+      // таймер, спросит при нескольких или честно откажет
       return {
         type: 'timerCancel',
         ...(parsed.data.all === undefined ? {} : { all: parsed.data.all }),
