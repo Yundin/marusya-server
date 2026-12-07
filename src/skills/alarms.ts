@@ -115,11 +115,11 @@ SkillResult<{ alarm: Alarm, created: boolean }> {
   return { ok: true, value: { alarm, created: true } }
 }
 
-// Строка для стейта, только включённые (D9: как у стока в list_alarm)
+// Строка для стейта, только включённые (D9: как у стока в list_alarm);
+// выключенные в LLM не светятся вовсе (решение владельца — счётчик убран)
 export function describeAlarms (config: DeviceConfig, now: Date): string {
   const tz = config.settings.general.timezone
   const enabled = config.settings.alarms.items.filter(alarm => alarm.enabled)
-  const disabledCount = config.settings.alarms.items.length - enabled.length
 
   if (enabled.length === 0) {
     return 'нет будильников'
@@ -132,10 +132,6 @@ export function describeAlarms (config: DeviceConfig, now: Date): string {
     }
     return `${hhmm} ${describeWeekdays(alarm.weekdays)}`
   })
-
-  if (disabledCount > 0) {
-    parts.push(`выключенных: ${disabledCount}`)
-  }
 
   return parts.join('; ')
 }
