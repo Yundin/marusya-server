@@ -17,6 +17,11 @@ export interface AppliedDirectives {
   commands: unknown[]
   device: DeviceInfo | undefined
   textOverride: null | string
+  // команды, которые колонка применяет ТОЛЬКО из WS-пуша COMMAND_CONTROL:
+  // night_light_settings_v1 в командах /phrase/result диспетчер прошивки
+  // игнорирует (ночьник «всегда выключен», 08.12.2026; в стоковых дампах
+  // команда не встречается — сток пушит её через WS, D0 full-feature-set)
+  wsCommands: unknown[]
 }
 
 interface ApplyState {
@@ -29,6 +34,7 @@ interface ApplyState {
   generalDevice: DeviceInfo | undefined
   generalSent: boolean
   textOverride: null | string
+  wsCommands: unknown[]
 }
 
 export async function applyDirectives (storage: DeviceStorage, device: DeviceInfo | undefined,
@@ -39,7 +45,8 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
     generalChanged: false,
     generalDevice: undefined,
     generalSent: false,
-    textOverride: null
+    textOverride: null,
+    wsCommands: []
   }
 
   for (const directive of directives) {
@@ -93,7 +100,8 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
   return {
     commands: state.commands,
     device,
-    textOverride: state.textOverride
+    textOverride: state.textOverride,
+    wsCommands: state.wsCommands
   }
 }
 
@@ -153,7 +161,9 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
       case 'nightLightEnable': {
         config.settings.nightLight.enabled = directive.type === 'nightLightEnable'
         config.settings.nightLight.revision++
-        state.commands.push(nightLightCommand(fresh))
+        const command = nightLightCommand(fresh)
+        state.commands.push(command)
+        state.wsCommands.push(command)
         break
       }
       case 'soundLouder': {

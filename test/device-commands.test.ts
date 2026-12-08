@@ -105,7 +105,7 @@ describe('applyDirectives', () => {
     assert.strictEqual(saved.config.settings.general.clockEnabled, true)
   })
 
-  it('nightLightEnable: команда с settings, enabled=true', async () => {
+  it('nightLightEnable: команда с settings, enabled=true; дубль в wsCommands (WS-пуш)', async () => {
     const storage = fakeStorage()
     const device = await storage.getOrCreate(':c:d:test', getDefaultDeviceConfig())
     const applied = await applyDirectives(storage, device, [{ type: 'nightLightEnable' }], NOW)
@@ -114,6 +114,12 @@ describe('applyDirectives', () => {
     assert.strictEqual(command.settings['enabled'], true)
     const saved = await storage.getOrCreate(':c:d:test', getDefaultDeviceConfig())
     assert.strictEqual(saved.config.settings.nightLight.enabled, true)
+    // прошивка 44.90 применяет ночник только из WS-пуша COMMAND_CONTROL:
+    // в командах /phrase/result её игнорирует даже от стока (MITM-эксперимент
+    // 08.12.2026) — applyDirectives помечает команду для дублирования в WS
+    assert.strictEqual(applied.wsCommands.length, 1)
+    assert.strictEqual((applied.wsCommands[0] as Record<string, unknown>)['type'],
+      'night_light_settings_v1')
   })
 
   it('soundSetLevel: volume_control + general_settings_v1 в конце, saveConfig await', async () => {

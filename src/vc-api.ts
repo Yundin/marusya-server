@@ -126,6 +126,20 @@ export function registerVCApiRoutes (app: Application, server: Server,
   // объявлен раньше обработчиков (грабли §8 02-implement.md)
   const streamIdToSpeechMap: Map<string, Buffer> = new Map()
 
+  // Дублирование директив в WS-пуш (COMMAND_CONTROL, как в D0 full-feature-set):
+  // night_light_settings_v1 колонка применяет ТОЛЬКО из WS-пуша — в командах
+  // /phrase/result прошивка 44.90 её игнорирует даже от стокового облака
+  // (эксперимент через MITM-стенд 08.12.2026: 5 фраз «включи/выключи ночник»,
+  // сток отвечает той же командой — свет не зажёгся ни разу). Best effort:
+  // нет живого WS-соединения — пуш пропускается, остаётся HTTP-команда.
+  const wsCommandPusher = (deviceId: string) => async (command: unknown): Promise<void> => {
+    for (const connection of router.connections) {
+      if (connection.deviceId === deviceId) {
+        await connection.pushRawDirective(command)
+      }
+    }
+  }
+
   app.get('/account/settings/v1/reminders', (request, response) => {
     if (!request.deviceInfo) {
       response.status(500).end()
@@ -838,6 +852,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
       const newDialog = new Dialog({
         ...backends,
         deviceId: request.deviceInfo.deviceId,
+        pushToSpeaker: wsCommandPusher(request.deviceInfo.deviceId),
         runtime,
         storage
       })
@@ -905,6 +920,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
       const newDialog = new Dialog({
         ...backends,
         deviceId: request.deviceInfo.deviceId,
+        pushToSpeaker: wsCommandPusher(request.deviceInfo.deviceId),
         runtime,
         storage
       })
