@@ -22,6 +22,9 @@ export function stripWakeWord (normalized: string): string {
 
 const STOP_PHRASES = new Set([
   'стоп',
+  // GigaAM иногда транслитерирует «стоп» латиницей (слышано в боевых логах:
+  // «маруся, стоп» → ASR «Маруся, stop.»)
+  'stop',
   'хватит',
   'замолчи',
   'молчи',
