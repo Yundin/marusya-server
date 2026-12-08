@@ -2,12 +2,13 @@ import { encode } from 'node-wav'
 import { promises as fsPromises } from 'node:fs'
 import path from 'node:path'
 
-import { parseAudioData } from '../../codecs/audio'
+import { AudioChunkDecoder } from '../../codecs/audio'
 import { getLogger } from '../../logger'
 import { AudioMetadataBackend, AudioMetadataBackendSession } from '../backend'
 
 class LoggingAudioMetadataBackendSession extends AudioMetadataBackendSession {
   private readonly buffers: Buffer[] = []
+  private readonly decoder = new AudioChunkDecoder()
   private readonly logger = getLogger<LoggingAudioMetadataBackendSession>()
 
   private sampleRate: null | number = null
@@ -37,12 +38,15 @@ class LoggingAudioMetadataBackendSession extends AudioMetadataBackendSession {
   }
 
   async processChunk (chunk: Buffer, format: string): Promise<void> {
-    const [sampleRate, buffer] = parseAudioData(chunk, format)
+    const { sampleRate, pcm } = this.decoder.feed(chunk, format)
+    if (pcm.length === 0) {
+      return
+    }
     if (this.sampleRate !== null && this.sampleRate !== sampleRate) {
       throw new Error(`invalid samplerate: ${sampleRate}`)
     }
     this.sampleRate = sampleRate
-    this.buffers.push(buffer)
+    this.buffers.push(pcm)
   }
 }
 

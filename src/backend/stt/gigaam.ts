@@ -1,7 +1,7 @@
 import { getTraceData, Span, startInactiveSpan } from '@sentry/node'
 import { WebSocket } from 'ws'
 
-import { parseAudioData } from '../../codecs/audio'
+import { AudioChunkDecoder } from '../../codecs/audio'
 import { getLogger } from '../../logger'
 import { STTBackend, STTBackendSession } from '../backend'
 
@@ -11,6 +11,7 @@ interface GigaAMMessage {
 }
 
 class GigaAMSTTSession extends STTBackendSession {
+  private readonly decoder = new AudioChunkDecoder()
   private firstChunkSent = false
   private readonly logger = getLogger<GigaAMSTTSession>()
 
@@ -32,9 +33,10 @@ class GigaAMSTTSession extends STTBackendSession {
   }
 
   async transcribeChunk (chunk: Buffer, format: string): Promise<void> {
-    const [sampleRate, data] = parseAudioData(chunk, format)
+    const { sampleRate, pcm } = this.decoder.feed(chunk, format)
 
     if (!this.firstChunkSent) {
+      this.firstChunkSent = true
       await new Promise<void>((resolve, reject) => {
         if (this.webSocket.readyState !== this.webSocket.OPEN) {
           this.logger.warn('Trying to send data to closed socket (sampleRate)')
@@ -55,13 +57,18 @@ class GigaAMSTTSession extends STTBackendSession {
       })
     }
 
+    if (pcm.length === 0) {
+      // чанк без данных (например, wav-заголовок без data) — слать нечего
+      return
+    }
+
     await new Promise<void>((resolve, reject) => {
       if (this.webSocket.readyState !== this.webSocket.OPEN) {
         this.logger.warn('Trying to send data to closed socket (data)')
         resolve()
         return
       }
-      this.webSocket.send(data, {
+      this.webSocket.send(pcm, {
         binary: true
       }, error => {
         if (error) {

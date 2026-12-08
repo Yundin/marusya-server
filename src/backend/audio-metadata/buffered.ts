@@ -1,11 +1,12 @@
 import { Span, startInactiveSpan } from '@sentry/node'
 
-import { parseAudioData } from '../../codecs/audio'
+import { AudioChunkDecoder } from '../../codecs/audio'
 import { getLogger } from '../../logger'
 import { AudioMetadataBackend, AudioMetadataBackendSession } from '../backend'
 
 class BufferedAudioMetadataBackendSession extends AudioMetadataBackendSession {
   private readonly buffers: Buffer[] = []
+  private readonly decoder = new AudioChunkDecoder()
 
   private readonly logger = getLogger()
   private sampleRate: null | number = null
@@ -69,11 +70,16 @@ class BufferedAudioMetadataBackendSession extends AudioMetadataBackendSession {
   }
 
   async processChunk (chunk: Buffer, format: string): Promise<void> {
-    const [sampleRate, buffer] = parseAudioData(chunk, format)
+    const { sampleRate, pcm } = this.decoder.feed(chunk, format)
+    if (pcm.length === 0) {
+      // чанк без данных (например, wav-заголовок без data)
+      return
+    }
     if (this.sampleRate !== null && this.sampleRate !== sampleRate) {
       throw new Error(`invalid samplerate: ${sampleRate}`)
     }
-    this.buffers.push(buffer)
+    this.sampleRate = sampleRate
+    this.buffers.push(pcm)
   }
 }
 
