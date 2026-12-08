@@ -27,10 +27,6 @@ export interface DialogProperties {
   audioMetadata: AudioMetadataBackend
   deviceId: string
   processor: ProcessorBackend,
-  // дублирование директив в WS-пуш COMMAND_CONTROL (best effort): night_light_settings_v1
-  // колонка применяет только из WS — в командах /phrase/result диспетчер прошивки
-  // её игнорирует (ночьник «всегда выключен», 08.12.2026; D0 full-feature-set)
-  pushToSpeaker?: (command: unknown) => Promise<void>
   runtime: DeviceRuntime,
   storage: DeviceStorage,
   stt: STTBackend,
@@ -60,13 +56,13 @@ export class Dialog {
 
   private readonly indexUpdatedNotifier = new Notifier()
 
-  private lastChunkFailureLogAt = 0
-
   private lastProcessedChunk: number = -1
 
   private lastText: string = ''
 
   private readonly logger = getLogger<Dialog>()
+
+  private lastChunkFailureLogAt = 0
 
   private openSessionPromise: Promise<ProcessorSession> | undefined
 
@@ -262,14 +258,10 @@ export class Dialog {
     try {
       const applied = await applyDirectives(this.properties.storage, this.device, [directive])
       commands = applied.commands
-      if (applied.textOverride === null) {
-        // перечитываем сохранённый уровень — он уже применён под мьютексом
-        const device = await this.properties.storage.getOrCreate(this.properties.deviceId,
-          getDefaultDeviceConfig())
-        text = volumeSpeech(device.config.settings.general.masterVolume)
-      } else {
-        text = applied.textOverride
-      }
+      text = applied.textOverride !== null
+        ? applied.textOverride
+        : volumeSpeech((await this.properties.storage.getOrCreate(this.properties.deviceId,
+          getDefaultDeviceConfig())).config.settings.general.masterVolume)
     } catch (error) {
       this.logger.error('failed to apply local volume directive: ', error)
     }
@@ -385,15 +377,6 @@ export class Dialog {
             try {
               const applied = await applyDirectives(this.properties.storage, this.device, directives)
               commands = applied.commands
-              // ночник и подобные директивы дублируем WS-пушем: без него колонка
-              // команду игнорирует (pushRawDirective — COMMAND_CONTROL, как в D0)
-              for (const wsCommand of applied.wsCommands) {
-                try {
-                  await this.properties.pushToSpeaker?.(wsCommand)
-                } catch (error) {
-                  this.logger.warn('failed to push directive via WS: ', error)
-                }
-              }
               if (applied.textOverride !== null) {
                 text = applied.textOverride
               }
