@@ -22,6 +22,11 @@ export interface AppliedDirectives {
 interface ApplyState {
   commands: unknown[]
   generalChanged: boolean
+  // девайс с итоговым general-конфигом для финального general_settings_v1 —
+  // перечитанный под мьютексом (applyConfigDirective); внешний `device`
+  // applyDirectives может быть стейлом: громкость в нём старая, и колонка
+  // откатывала бы volume_control обратно (баг «громкость 7, говорит на 3»)
+  generalDevice: DeviceInfo | undefined
   generalSent: boolean
   textOverride: null | string
 }
@@ -32,6 +37,7 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
   const state: ApplyState = {
     commands: [],
     generalChanged: false,
+    generalDevice: undefined,
     generalSent: false,
     textOverride: null
   }
@@ -80,8 +86,8 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
     }
   }
 
-  if (state.generalChanged && !state.generalSent && device) {
-    state.commands.push(generalCommand(device))
+  if (state.generalChanged && !state.generalSent && state.generalDevice) {
+    state.commands.push(generalCommand(state.generalDevice))
   }
 
   return {
@@ -155,6 +161,7 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
         config.settings.general.revision++
         state.commands.push({ level: config.settings.general.masterVolume, type: 'volume_control' })
         state.generalChanged = true
+        state.generalDevice = fresh
         break
       }
       case 'soundQuieter': {
@@ -162,6 +169,7 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
         config.settings.general.revision++
         state.commands.push({ level: config.settings.general.masterVolume, type: 'volume_control' })
         state.generalChanged = true
+        state.generalDevice = fresh
         break
       }
       case 'soundSetLevel': {
@@ -169,6 +177,7 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
         config.settings.general.revision++
         state.commands.push({ level: config.settings.general.masterVolume, type: 'volume_control' })
         state.generalChanged = true
+        state.generalDevice = fresh
         break
       }
       case 'timerCancel': {
