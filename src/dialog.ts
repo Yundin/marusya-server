@@ -425,9 +425,14 @@ export class Dialog {
 
     this.processorSesssion = processorSession
 
+    // specs/spotify-functions: our-deviceId в metadata.internal — spotify-functions
+    // выбирает, на какой колонке играть; processor передаёт internal как есть.
     await processorSession.process({
       metadata: {
-        internal: audioMetadata,
+        internal: {
+          ...audioMetadata,
+          deviceId: this.properties.deviceId
+        },
         readyToUse
       },
       text
