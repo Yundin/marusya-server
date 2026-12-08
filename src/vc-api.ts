@@ -912,6 +912,10 @@ export function registerVCApiRoutes (app: Application, server: Server,
       return newDialog
     })()
     dialogIdToDialogMap.set(dialogId, dialog)
+    // фикс утечки зависших диалогов (specs/chunk-storm §6): карта была
+    // read-only — takeover-ветка выше никогда не срабатывала, диалоги,
+    // брошенные в PROCESSING_VOICE (кнопка, шторм), текли до рестарта
+    deviceIdToActiveDialogIdMap.set(request.deviceInfo.deviceId, dialogId)
 
     dialog.handleStartVoice().then(() => {
       if (rawChunk) {

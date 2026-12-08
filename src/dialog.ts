@@ -13,7 +13,7 @@ import { DeviceInfo, DeviceStorage } from './storage/database'
 import { getDefaultDeviceConfig } from './storage/defaults'
 import { withDeviceLock } from './storage/locks'
 
-enum DialogState {
+export enum DialogState {
   READY_TO_START_VOICE,
   STARTING_VOICE_PROCESSING,
   PROCESSING_VOICE,
@@ -57,6 +57,8 @@ export class Dialog {
 
   private readonly logger = getLogger<Dialog>()
 
+  private lastChunkFailureLogAt = 0
+
   private openSessionPromise: Promise<ProcessorSession> | undefined
 
   private processorSesssion: ProcessorSession | undefined
@@ -83,6 +85,9 @@ export class Dialog {
     this.processorSesssion?.close()
     this.lastProcessedChunk = -1
     this.state = DialogState.CLOSED
+    // будим waiters: при закрытии диалога его очередь чанков должна
+    // выброситься, а не копиться в памяти навсегда (шторм B3 — 6701 корутина)
+    this.indexUpdatedNotifier.notifyAll()
   }
 
   getLastAsrResult (): string {
@@ -109,6 +114,9 @@ export class Dialog {
     this.state = DialogState.STARTING_VOICE_PROCESSING
 
     this.voiceFinished = false
+    // будим застрявших в очереди прошлого произнесения (listen-цепочки):
+    // увидят state != PROCESSING_VOICE и выбросятся
+    this.indexUpdatedNotifier.notifyAll()
 
     const [audioMetadataSession, sttSession] = await Promise.all([
       this.properties.audioMetadata.startCapturing(),
@@ -173,6 +181,13 @@ export class Dialog {
     }
 
     while (index !== this.lastProcessedChunk + 1) {
+      // фраза закончилась (EOU / close / новый вызов handleStartVoice) — чанк
+      // принадлежит ей и больше не нужен: без выхода очередь копится навсегда
+      // (specs/chunk-storm §4/§6; шторм B3 оставил 6701 висящих корутин)
+      if (this.state !== DialogState.PROCESSING_VOICE) {
+        this.logger.debug(`Chunk ${index} dropped: utterance ended while waiting for index ${this.lastProcessedChunk + 1}`)
+        return
+      }
       this.logger.debug(`Waiting for new index: ${index} != ${this.lastProcessedChunk + 1}`)
       await this.indexUpdatedNotifier.wait()
     }
@@ -183,9 +198,24 @@ export class Dialog {
         this.sttSession.transcribeChunk(chunk, format)])
       this.logger.debug(`Processed chunk ${index}`)
       this.lastProcessedChunk = index
-      this.indexUpdatedNotifier.notifyAll()
+    } catch (error) {
+      // один битый чанк не должен замораживать конвейер (кейс B): теряем только
+      // его аудио (~80 мс), индекс продвигаем. Продвигаем ТОЛЬКО пока фраза жива:
+      // processText сбрасывает счётчик в -1 для следующей фразы, и поздний advance
+      // после сброса отравил бы её (вечный Waiting != 0)
+      const message = error instanceof Error ? error.message : String(error)
+      if (this.state === DialogState.PROCESSING_VOICE) {
+        if (Date.now() - this.lastChunkFailureLogAt > 5000) {
+          this.lastChunkFailureLogAt = Date.now()
+          this.logger.warn(`Chunk ${index} failed, skipping (pipeline continues): ${message}`)
+        }
+        this.lastProcessedChunk = index
+      } else {
+        this.logger.debug(`Chunk ${index} failed after utterance end — ignoring: ${message}`)
+      }
     } finally {
       this.chunkProcessingLock.release()
+      this.indexUpdatedNotifier.notifyAll()
     }
   }
 
@@ -217,6 +247,9 @@ export class Dialog {
     const audioMetadata = await this.audioMetadataSession?.finish() ?? {}
     this.audioMetadataSession = undefined
     this.lastProcessedChunk = -1
+    // будим waiters старого произнесения: они увидят state != PROCESSING_VOICE
+    // и выбросятся, а не будут вечно ждать уже неактуальный индекс
+    this.indexUpdatedNotifier.notifyAll()
 
     this.device = await this.loadDevice()
 
