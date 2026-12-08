@@ -8,6 +8,8 @@ import { Directive, directiveCallToDirective } from './directives'
 import { getLogger } from './logger'
 import { Notifier } from './notifier'
 import { expireOneShotAlarms } from './skills/alarms'
+import { isStopPhrase, matchVolumeDirective, normalizePhrase, stripWakeWord, volumeSpeech } from './skills/phrases'
+import { FALLBACK } from './skills/speech'
 import { pruneExpired } from './skills/timers'
 import { DeviceInfo, DeviceStorage } from './storage/database'
 import { getDefaultDeviceConfig } from './storage/defaults'
@@ -33,6 +35,9 @@ export interface DialogProperties {
 
 export type DialogResult = {
   commands: unknown[]
+  // директивы-контролы уровня протокола (напр. pause_control для стоп-фраз);
+  // обычно отсутствуют — ответ и так собирается из commands/text
+  controls?: unknown[]
   speech: Buffer
   text: null | string,
 } & ({
@@ -240,6 +245,46 @@ export class Dialog {
     }
   }
 
+  // Локальная громкость: применяем директиву через applyDirectives (та же
+  // логика, что у вызовов LLM-функций: мьютекс, перечитывание, saveConfig),
+  // озвучиваем уровень — он играется уже на новой громкости (volume_control
+  // идёт в commands раньше tts). Контракт завершения — как partialResponse
+  // с finished+!shouldListen: CLOSED, close, результат в очередь для /phrase/result.
+  private async processLocalVolume (directive: Directive): Promise<void> {
+    this.logger.info(`local volume phrase: ${directive.type}`)
+
+    let commands: unknown[] = []
+    let text = FALLBACK.storageUnavailable()
+    try {
+      const applied = await applyDirectives(this.properties.storage, this.device, [directive])
+      commands = applied.commands
+      text = applied.textOverride !== null
+        ? applied.textOverride
+        : volumeSpeech((await this.properties.storage.getOrCreate(this.properties.deviceId,
+          getDefaultDeviceConfig())).config.settings.general.masterVolume)
+    } catch (error) {
+      this.logger.error('failed to apply local volume directive: ', error)
+    }
+
+    let speech = Buffer.from([])
+    try {
+      const result = await this.properties.tts.synthesize({ text })
+      speech = Buffer.from(result.voiceOutput)
+    } catch (error) {
+      this.logger.error('failed to synthesize local volume speech: ', error)
+    }
+
+    this.state = DialogState.CLOSED
+    this.responsesQueue.push({
+      commands,
+      finished: true,
+      shouldListen: false,
+      speech,
+      text
+    })
+    this.close()
+  }
+
   private async processText (text: string): Promise<void> {
     this.state = DialogState.PROCESSING_TEXT
     this.sttSession?.close()
@@ -251,7 +296,32 @@ export class Dialog {
     // и выбросятся, а не будут вечно ждать уже неактуальный индекс
     this.indexUpdatedNotifier.notifyAll()
 
+    // Локальные фразы без LLM (запрос владельца 08.12.2026): стоп-фразы и
+    // громкость. Стоп — молча, формат стока из дампов 06.12:
+    // controls=[{type:"pause_control"}], commands:[], без tts.
+    const phrase = stripWakeWord(normalizePhrase(text))
+    if (isStopPhrase(phrase)) {
+      this.logger.info(`local stop phrase: "${text}"`)
+      this.state = DialogState.CLOSED
+      this.responsesQueue.push({
+        commands: [],
+        controls: [{ type: 'pause_control' }],
+        finished: true,
+        shouldListen: false,
+        speech: Buffer.from([]),
+        text: null
+      })
+      this.close()
+      return
+    }
+
     this.device = await this.loadDevice()
+
+    const volumeDirective = matchVolumeDirective(phrase)
+    if (volumeDirective) {
+      await this.processLocalVolume(volumeDirective)
+      return
+    }
 
     // types 1.0.15: metadata процессора строго {internal, readyToUse};
     // readyToUse — состояние колонки для LLM (значения строками).

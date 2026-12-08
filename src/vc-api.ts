@@ -1026,6 +1026,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
     }
 
     let commands: unknown[] = []
+    let controls: unknown[] = []
     try {
       const chunkLists = await Promise.all(parts.map(async (part, index) => {
         const isLast = index === parts.length - 1
@@ -1069,6 +1070,9 @@ export function registerVCApiRoutes (app: Application, server: Server,
         return chunkCommands
       }))
       commands = chunkLists.flat()
+      // контролы уровня протокола из DialogResult (сейчас только pause_control
+      // для локальных стоп-фраз — формат стока из дампов 06.12)
+      controls = parts.flatMap(part => part.controls ?? [])
     } catch (error) {
       logger.error('failed to build phrase result: ', error)
     }
@@ -1078,7 +1082,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
       result: {
         asr_text: asrText,
         commands,
-        controls: [],
+        controls,
         intent: 'radioegor146',
         secure: false,
         skill: 'radioegor146'
