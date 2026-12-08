@@ -239,15 +239,12 @@ function nightLightCommand (device: DeviceInfo): unknown {
   const nightLight = device.config.settings.nightLight
   return {
     settings: {
-      // порядок полей — стоковый (см. convertNightLightConfig)
-      /* eslint-disable perfectionist/sort-objects */
-      id: nightLight.id,
-      revision: nightLight.revision,
       color: nightLight.color,
       enabled: nightLight.enabled,
+      id: nightLight.id,
       mode: nightLight.mode,
+      revision: nightLight.revision,
       speed: nightLight.speed
-      /* eslint-enable perfectionist/sort-objects */
     },
     type: 'night_light_settings_v1'
   }
