@@ -43,14 +43,22 @@ export function convertGeneralConfig (deviceId: string, name: string, config: De
 }
 
 export function convertNightLightConfig (config: DeviceConfig['settings']['nightLight']): unknown {
+  // порядок полей — как у стока (id, revision, color, enabled, mode, speed):
+  // прошивочный парсер колонки может быть позиционно-чувствительным, а от того,
+  // разберёт ли колонка объект при бут-ресинке, зависит, «заведёт» ли она ночник
+  // (эксперимент 08.12.2026: №564 с бут-пустым night_light не принимает
+  // night_light_settings_v1 ни в каком канале; №653 со старым объектом работает)
+  // порядок полей задаём явно — стоковый (см. выше), отступление от sort-objects
+  /* eslint-disable perfectionist/sort-objects */
   return {
+    id: config.id,
+    revision: config.revision,
     color: config.color,
     enabled: config.enabled,
-    id: config.id,
     mode: config.mode,
-    revision: config.revision,
     speed: config.speed
   }
+  /* eslint-enable perfectionist/sort-objects */
 }
 
 export function convertNightModeConfig (deviceId: string, config: DeviceConfig['settings']['nightMode']): unknown {
