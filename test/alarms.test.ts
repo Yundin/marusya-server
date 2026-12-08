@@ -139,6 +139,43 @@ describe('disableAlarms', () => {
     assert.ok(!result.ok)
     assert.ok(result.text.length > 0)
   })
+
+  it('{} при ровно одном включённом — выключает его (честный фолбэк)', () => {
+    const config = configWithAlarms([
+      { alarmTime: 27_000, enabled: true },
+      { alarmTime: 36_000, enabled: false }
+    ])
+    const result = disableAlarms(config, {})
+    assert.ok(result.ok)
+    assert.strictEqual(result.value.disabled.length, 1)
+    assert.strictEqual(config.settings.alarms.items.filter(alarm => alarm.enabled).length, 0)
+  })
+
+  it('{} при нескольких — whichAlarm со списком', () => {
+    const config = configWithAlarms([
+      { alarmTime: 27_000, enabled: true },
+      { alarmTime: 36_000, enabled: true }
+    ])
+    const result = disableAlarms(config, {})
+    assert.ok(!result.ok)
+    assert.match(result.text, /Какой будильник выключить/)
+  })
+
+  it('{} при пустом списке — noAlarms', () => {
+    const result = disableAlarms(configWithAlarms([]), {})
+    assert.ok(!result.ok)
+    assert.match(result.text, /Включённых будильников нет/)
+  })
+})
+
+describe('createAlarm без времени: честный вопрос', () => {
+  it('{} — alarmTimeMissing, конфиг не меняется', () => {
+    const config = configWithAlarms([])
+    const result = createAlarm(config, {}, at('2026-11-26T11:33:00Z'))
+    assert.ok(!result.ok)
+    assert.match(result.text, /на какое время/)
+    assert.strictEqual(config.settings.alarms.items.length, 0)
+  })
 })
 
 describe('expireOneShotAlarms', () => {

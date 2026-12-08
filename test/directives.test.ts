@@ -18,8 +18,18 @@ describe('directiveCallToDirective', () => {
     assert.deepEqual(withDay.weekdays, [0, 6])
   })
 
-  it('alarmSet: без minute / с лишним полем / с мусором — null', () => {
-    assert.strictEqual(directiveCallToDirective({ arguments: { hour: 7 }, name: 'alarmSet' }), null)
+  it('alarmSet: час без минут — трактуется как :00; мусор/границы — null', () => {
+    // «на семь» без минут — валидация подставляет minute 0
+    const hourOnly = directiveCallToDirective({ arguments: { hour: 7 }, name: 'alarmSet' })
+    assert.ok(hourOnly)
+    assert.strictEqual(hourOnly.type, 'alarmSet')
+    assert.strictEqual((hourOnly as { minute: number }).minute, 0)
+
+    // совсем без времени — директива проходит, createAlarm честно спросит
+    const noTime = directiveCallToDirective({ arguments: {}, name: 'alarmSet' })
+    assert.ok(noTime)
+    assert.strictEqual(noTime.type, 'alarmSet')
+
     assert.strictEqual(directiveCallToDirective({ arguments: null, name: 'alarmSet' }), null)
     assert.strictEqual(
       directiveCallToDirective({ arguments: { hour: 7, junk: 1, minute: 30 }, name: 'alarmSet' }),
@@ -32,9 +42,14 @@ describe('directiveCallToDirective', () => {
       null)
   })
 
-  it('alarmDelete без цели (нет all и hour/minute) — null', () => {
-    assert.strictEqual(directiveCallToDirective({ arguments: {}, name: 'alarmDelete' }), null)
-    assert.strictEqual(directiveCallToDirective({ arguments: { hour: 7 }, name: 'alarmDelete' }), null)
+  it('alarmDelete без цели проходит — честный фолбэк в disableAlarms', () => {
+    // {} при одном включённом выключает его, при нескольких — вопрос, при нуле — отказ
+    const empty = directiveCallToDirective({ arguments: {}, name: 'alarmDelete' })
+    assert.ok(empty)
+    assert.strictEqual(empty.type, 'alarmDelete')
+    const hourOnly = directiveCallToDirective({ arguments: { hour: 7 }, name: 'alarmDelete' })
+    assert.ok(hourOnly)
+    assert.strictEqual(hourOnly.type, 'alarmDelete')
     const ok = directiveCallToDirective({ arguments: { all: true }, name: 'alarmDelete' })
     assert.ok(ok)
     const byTime = directiveCallToDirective({ arguments: { hour: 7, minute: 30 }, name: 'alarmDelete' })
@@ -51,7 +66,10 @@ describe('directiveCallToDirective', () => {
     const timer = directiveCallToDirective({ arguments: { minutes: 90, name: 'чай' }, name: 'timerSet' })
     assert.ok(timer)
 
-    assert.strictEqual(directiveCallToDirective({ arguments: {}, name: 'timerCancel' }), null)
+    // без all/index — не отбрасываем: cancelTimers отменит единственный,
+    // спросит при нескольких или честно откажет
+    const cancelEmpty = directiveCallToDirective({ arguments: {}, name: 'timerCancel' })
+    assert.ok(cancelEmpty)
     assert.strictEqual(
       directiveCallToDirective({ arguments: { index: 11 }, name: 'timerCancel' }),
       null)

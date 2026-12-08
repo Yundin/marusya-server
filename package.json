@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "VK Capsula emulated backend",
   "scripts": {
-    "start": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "test": "tsx --test test/*.test.ts"
   },
   "keywords": [],
   "author": "radioegor146",
