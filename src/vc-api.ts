@@ -267,8 +267,11 @@ export function registerVCApiRoutes (app: Application, server: Server,
     clock_enabled: z.boolean().optional(),
     coordinates: z.array(z.number()).optional(),
     master_volume: z.number().optional(),
-    // тело PUT записи девайса от колонки (D13: {id, master_volume, revision}) —
-    // неизвестные поля (id, revision, ...) zod отбрасывает сам
+    // ревизия от колонки — её счётчик general-объекта; нужна для ресинка
+    // после экскурсий колонки на реальное облако (счётчик прошивки там
+    // поднимается выше нашего, и все команды с меньшей rev отбрасываются —
+    // механика ночника 08.12.2026). id и прочие неизвестные поля zod отбрасывает
+    revision: z.number().optional(),
     timezone: z.string().optional()
   })
 
@@ -400,7 +403,14 @@ export function registerVCApiRoutes (app: Application, server: Server,
               device.config.settings.general.timezone = update.timezone
             }
 
-            device.config.settings.general.revision++
+            // ресинк ревизии: колонка сообщает свой счётчик — берём максимум+1,
+            // иначе после её экскурсий на реальное облако все наши команды
+            // с меньшей rev отбрасывались прошивкой (дисплей/часовой пояс,
+            // 09.12.2026 — та же механика, что у ночника)
+            device.config.settings.general.revision = Math.max(
+              device.config.settings.general.revision, update.revision ?? 0) + 1
+            logger.debug(`PUT general: incoming revision ${update.revision ?? 'none'}, ` +
+              `db revision → ${device.config.settings.general.revision}`)
 
             result = {
               new: convertGeneralConfig(request.deviceInfo.deviceId, device.name, device.config.settings.general),
