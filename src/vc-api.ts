@@ -390,23 +390,21 @@ export function registerVCApiRoutes (app: Application, server: Server,
           }
           case 'general': {
             const update = generalConfigType.parse(request.body)
+            // принимаем ТОЛЬКО master_volume: он меняется железными кнопками
+            // колонки. Остальные поля (timezone, clock_enabled, coordinates)
+            // железом не меняются — их источник облако/наши команды, а adoption
+            // с колонки протаскивал яд после её экскурсий на сток (09.12.2026:
+            // Europe/Moscow затёрла Asia/Yerevan в БД)
             if (update.master_volume !== undefined) {
               device.config.settings.general.masterVolume = update.master_volume
             }
-            if (update.coordinates !== undefined) {
-              device.config.settings.general.coordinates = update.coordinates
-            }
-            if (update.clock_enabled !== undefined) {
-              device.config.settings.general.clockEnabled = update.clock_enabled
-            }
-            if (update.timezone !== undefined) {
-              device.config.settings.general.timezone = update.timezone
-            }
 
-            // ресинк ревизии: колонка сообщает свой счётчик — берём максимум+1,
-            // иначе после её экскурсий на реальное облако все наши команды
-            // с меньшей rev отбрасывались прошивкой (дисплей/часовой пояс,
-            // 09.12.2026 — та же механика, что у ночника)
+            // ресинк ревизии: телепатии нет — в наблюдённых PUT колонка шлёт
+            // revision 0 (не свой счётчик), так что это в лучшем случае no-op
+            // (эквивалент прежнего revision++); осмысленная ревизия слалась бы —
+            // взяли бы её. Счётчик прошивки сегодня недоступен для чтения —
+            // ресинк после экскурсий делается PATCH БД с шагом (+10) и голосовым
+            // тестом (см. грабли OPERATIONS.md)
             device.config.settings.general.revision = Math.max(
               device.config.settings.general.revision, update.revision ?? 0) + 1
             logger.debug(`PUT general: incoming revision ${update.revision ?? 'none'}, ` +
