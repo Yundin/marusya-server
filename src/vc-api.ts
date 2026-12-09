@@ -1,6 +1,8 @@
 import { Application, Request, Response } from 'express'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
 import { Server } from 'node:http'
+import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import z from 'zod'
 
@@ -27,6 +29,49 @@ enum VCConnectionMessageType {
 }
 
 const FIRMWARE_VERSION = '44.90'
+
+// ——— Дамп rt_logs (диагностика фолбэка, см. комментарий у роута /rt_logs/send) ———
+const RT_LOGS_DIR = process.env.RT_LOGS_DIR ?? '/data/rt_logs'
+const RT_LOG_MAX_BYTES = 64 * 1024 * 1024
+
+async function dumpRtLog (request: Request): Promise<void> {
+  try {
+    const queryValue = (key: string): string => {
+      const value = request.query[key]
+      const flat = Array.isArray(value) ? value[0] : value
+      return typeof flat === 'string' ? flat : ''
+    }
+    const serial = queryValue('sn') || 'unknown'
+    const chunks: Buffer[] = []
+    const body = request.body
+    if (Buffer.isBuffer(body)) {
+      chunks.push(body)
+    } else if (typeof body === 'string') {
+      chunks.push(Buffer.from(body))
+    } else if (body !== undefined && body !== null) {
+      chunks.push(Buffer.from(JSON.stringify(body)))
+    } else {
+      // body-parser не сработал (неизвестный content-type) — читаем поток сами
+      for await (const chunk of request) {
+        chunks.push(Buffer.from(chunk as Buffer))
+      }
+    }
+    const payload = Buffer.concat(chunks)
+    await mkdir(RT_LOGS_DIR, { recursive: true })
+    const file = path.join(RT_LOGS_DIR, `${serial}.log`)
+    try {
+      const info = await stat(file)
+      if (info.size > RT_LOG_MAX_BYTES) {
+        await rename(file, `${file}.old`)
+      }
+    } catch {}
+    const header = `\n=== ${new Date().toISOString()} sn=${serial} session=${queryValue('session_id')} len=${payload.length} ===\n`
+    await appendFile(file, Buffer.concat([Buffer.from(header), payload]))
+  } catch (error) {
+    // дамп не должен влиять на обработку запроса
+    getLogger().warn('failed to dump rt_logs: ', error)
+  }
+}
 
 interface VCApiBackends {
   audioMetadata: AudioMetadataBackend,
@@ -539,6 +584,13 @@ export function registerVCApiRoutes (app: Application, server: Server,
       response.status(500).end()
       return
     }
+
+    // ДИАГНОСТИКА ФОЛБЭКА (инцидент 08–09.12.2026, см. capsule-net-guard/README.md):
+    // колонка присылает свои внутренние логи круглосуточно, мы отвечали 500 и
+    // выбрасывали содержимое. Теперь дампим тело на диск, чтобы прочитать триггер
+    // ухода колонки на реальные серверы. Ответ по-прежнему 500 — поведение
+    // колонки не меняется никак. Выключить: убрать вызов dumpRtLog.
+    void dumpRtLog(request)
 
     response.status(500).end()
   })
