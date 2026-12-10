@@ -8,7 +8,7 @@ import { Directive, directiveCallToDirective } from './directives'
 import { getLogger } from './logger'
 import { Notifier } from './notifier'
 import { expireOneShotAlarms } from './skills/alarms'
-import { isStopPhrase, matchVolumeDirective, normalizePhrase, stripWakeWord, volumeSpeech } from './skills/phrases'
+import { findStopPhrase, matchVolumeDirective, normalizePhrase, stripWakeWord, volumeSpeech } from './skills/phrases'
 import { FALLBACK } from './skills/speech'
 import { pruneExpired } from './skills/timers'
 import { DeviceInfo, DeviceStorage } from './storage/database'
@@ -299,9 +299,13 @@ export class Dialog {
     // Локальные фразы без LLM (запрос владельца 08.12.2026): стоп-фразы и
     // громкость. Стоп — молча, формат стока из дампов 06.12:
     // controls=[{type:"pause_control"}], commands:[], без tts.
-    const phrase = stripWakeWord(normalizePhrase(text))
-    if (isStopPhrase(phrase)) {
-      this.logger.info(`local stop phrase: "${text}"`)
+    // Стоп матчится после wake-слова в любом месте текста (второй запрос
+    // владельца): «ой, маруся, стоп», «маруся, расскажи историю… ладно,
+    // маруся, stop» — глушим сразу.
+    const normalized = normalizePhrase(text)
+    const stopSegment = findStopPhrase(normalized)
+    if (stopSegment !== null) {
+      this.logger.info(`local stop phrase: "${text}" (segment "${stopSegment}")`)
       this.state = DialogState.CLOSED
       this.responsesQueue.push({
         commands: [],
@@ -317,7 +321,7 @@ export class Dialog {
 
     this.device = await this.loadDevice()
 
-    const volumeDirective = matchVolumeDirective(phrase)
+    const volumeDirective = matchVolumeDirective(stripWakeWord(normalized))
     if (volumeDirective) {
       await this.processLocalVolume(volumeDirective)
       return

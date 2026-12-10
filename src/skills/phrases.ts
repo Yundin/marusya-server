@@ -1,7 +1,10 @@
 // Локальные фразы без LLM: стоп-фразы и громкость (запрос владельца 08.12.2026).
 // Перехват — в Dialog.processText до процессора: экономим задержку и токены.
-// Матч ТОЛЬКО на фразу целиком после нормализации и срезки wake-слова:
-// «хватит шутить» или «стоп-кадр» в LLM не попадают — уходят как раньше.
+// Матч точный после нормализации, но текст режется по wake-слову «маруся» на
+// сегменты, и каждый сегмент матчится как отдельная команда (запрос владельца
+// 08.12.2026): «ой, маруся, стоп» и «…ладно, маруся, stop» ловятся, а «стоп»
+// внутри сегмента без wake-слова («стоп-кадр», «хватит шутить») — нет, уходит
+// в LLM как раньше.
 
 import { Directive } from '../directives'
 
@@ -13,6 +16,17 @@ export function normalizePhrase (text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+// Wake-слово может звучать в любом месте фразы, причём несколько раз
+// («ой, маруся, стоп»; «маруся, расскажи историю… ладно, маруся, stop»).
+// Режем нормализованный текст по «маруся» и матчем каждый кусок отдельно:
+// «ой маруся стоп» → [«ой», «стоп»]. Сегмент без «маруся» — вся строка целиком.
+export function splitByWakeWord (normalized: string): string[] {
+  return normalized
+    .split(/(?:^|\s)маруся(?:\s|$)/)
+    .map(segment => segment.trim())
+    .filter(segment => segment !== '')
 }
 
 // ASR обычно пишет wake-слово вместе с командой: «маруся стоп» → «стоп»
@@ -31,6 +45,17 @@ const STOP_PHRASES = new Set([
   'отмена',
   'прервать'
 ])
+
+// Стоп-фраза после wake-слова в любой части текста. Возвращает сматченный
+// сегмент (для лога) или null — тогда фраза идёт дальше (громкость/LLM).
+export function findStopPhrase (normalized: string): null | string {
+  for (const segment of splitByWakeWord(normalized)) {
+    if (isStopPhrase(segment)) {
+      return segment
+    }
+  }
+  return null
+}
 
 export function isStopPhrase (phrase: string): boolean {
   return STOP_PHRASES.has(phrase)

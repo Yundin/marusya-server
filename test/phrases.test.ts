@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { isStopPhrase, matchVolumeDirective, normalizePhrase, stripWakeWord, volumeSpeech } from '../src/skills/phrases'
+import { findStopPhrase, isStopPhrase, matchVolumeDirective, normalizePhrase, splitByWakeWord, stripWakeWord, volumeSpeech } from '../src/skills/phrases'
 
 // то, что делает Dialog.processText перед матчингом
 function toPhrase (text: string): string {
@@ -33,6 +33,60 @@ describe('isStopPhrase', () => {
   for (const text of no) {
     it(`не матчит: ${text || '(пусто)'}`, () => {
       assert.ok(!isStopPhrase(toPhrase(text)))
+    })
+  }
+})
+
+describe('splitByWakeWord', () => {
+  it('режет по «маруся» в любом месте', () => {
+    assert.deepStrictEqual(splitByWakeWord(normalizePhrase('ой, Маруся, стоп')), ['ой', 'стоп'])
+    assert.deepStrictEqual(
+      splitByWakeWord(normalizePhrase('Маруся, расскажи историю, а, нет, ладно, Маруся, stop')),
+      ['расскажи историю а нет ладно', 'stop']
+    )
+  })
+
+  it('без wake-слова — вся строка одним сегментом', () => {
+    assert.deepStrictEqual(splitByWakeWord(normalizePhrase('стоп')), ['стоп'])
+    assert.deepStrictEqual(splitByWakeWord(normalizePhrase('хватит шутить')), ['хватит шутить'])
+  })
+
+  it('«маруся» внутри слова не режет («про марусю»)', () => {
+    assert.deepStrictEqual(splitByWakeWord(normalizePhrase('расскажи про марусю')), ['расскажи про марусю'])
+  })
+})
+
+describe('findStopPhrase (стоп в любой части текста)', () => {
+  const yes = [
+    'Маруся, стоп',
+    'Маруся, stop.',
+    'стоп',
+    'ой, Маруся, стоп',
+    'мимо, Маруся, хватит',
+    'Маруся, расскажи историю, а, нет, ладно, Маруся, stop',
+    'Маруся, включи ночник, а, нет, Маруся, стоп'
+  ]
+  const no = [
+    // стоп внутри сегмента без wake-слова — не перехват, уходит в LLM
+    'стоп-кадр',
+    'хватит шутить',
+    'ой, стоп',
+    'Маруся, расскажи историю',
+    // стоп в конце без повторного wake-слова — не перехват, как «ой, стоп»
+    'Маруся, включи ночник, нет, стоп',
+    'расскажи про Марусю',
+    'Маруся, поставь таймер на стоп часов',
+    ''
+  ]
+
+  for (const text of yes) {
+    it(`останавливает: ${text}`, () => {
+      assert.ok(findStopPhrase(normalizePhrase(text)) !== null)
+    })
+  }
+  for (const text of no) {
+    it(`пропускает в LLM: ${text || '(пусто)'}`, () => {
+      assert.strictEqual(findStopPhrase(normalizePhrase(text)), null)
     })
   }
 })
