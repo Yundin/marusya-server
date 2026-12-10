@@ -17,6 +17,8 @@ export type Directive =
   | { type: 'bluetoothEnable' }
   | { type: 'displayOff' }
   | { type: 'displayOn' }
+  | { type: 'listenAlwaysDisable' }
+  | { type: 'listenAlwaysEnable' }
   | { type: 'nightLightDisable' }
   | { type: 'nightLightEnable' }
   | { type: 'soundLouder' }
@@ -63,6 +65,8 @@ export function convertToMarusyaCommandDirective (directive: Directive): unknown
     case 'alarmSet':
     case 'displayOff':
     case 'displayOn':
+    case 'listenAlwaysDisable':
+    case 'listenAlwaysEnable':
     case 'nightLightDisable':
     case 'nightLightEnable':
     case 'soundLouder':
@@ -131,6 +135,8 @@ function directiveCallToDirectiveParsed (call: DirectiveFunctionCall): Directive
     case 'bluetoothEnable':
     case 'displayOff':
     case 'displayOn':
+    case 'listenAlwaysDisable':
+    case 'listenAlwaysEnable':
     case 'nightLightDisable':
     case 'nightLightEnable':
     case 'soundLouder':

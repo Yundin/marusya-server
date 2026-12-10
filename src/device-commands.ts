@@ -48,6 +48,8 @@ export async function applyDirectives (storage: DeviceStorage, device: DeviceInf
       case 'alarmSet':
       case 'displayOff':
       case 'displayOn':
+      case 'listenAlwaysDisable':
+      case 'listenAlwaysEnable':
       case 'nightLightDisable':
       case 'nightLightEnable':
       case 'soundLouder':
@@ -154,6 +156,13 @@ async function applyConfigDirective (storage: DeviceStorage, device: DeviceInfo,
         config.settings.nightLight.enabled = directive.type === 'nightLightEnable'
         config.settings.nightLight.revision++
         state.commands.push(nightLightCommand(fresh))
+        break
+      }
+      case 'listenAlwaysDisable':
+      case 'listenAlwaysEnable': {
+        // specs/always-listen D9: секция settings.listen чисто серверная,
+        // девайсу не отправляется — только сохранение, команд колонке не нужно
+        config.settings.listen.enabled = directive.type === 'listenAlwaysEnable'
         break
       }
       case 'soundLouder': {

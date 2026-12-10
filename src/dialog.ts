@@ -319,6 +319,24 @@ export class Dialog {
       return
     }
 
+    // specs/always-listen D5: тишина после wake / голый wake («маруся» после
+    // no_speech-таймаута) — не скармливаем пустоту LLM, закрываемся молча
+    // (как стоп-фраза, но без pause_control: ничего не играет). ДО loadDevice
+    // — девайс не нужен.
+    if (stripWakeWord(normalized) === '') {
+      this.logger.info(`empty text after wake strip, closing quietly: "${text}"`)
+      this.state = DialogState.CLOSED
+      this.responsesQueue.push({
+        commands: [],
+        finished: true,
+        shouldListen: false,
+        speech: Buffer.from([]),
+        text: null
+      })
+      this.close()
+      return
+    }
+
     this.device = await this.loadDevice()
 
     const volumeDirective = matchVolumeDirective(stripWakeWord(normalized))
@@ -356,6 +374,19 @@ export class Dialog {
       })
 
       processorSession.addListener('partialResponse', partialResponse => {
+        // specs/always-listen D8: флаг «всегда слушать» — после каждого
+        // ответа микрофон открывается снова, даже если модель не вернула
+        // continue_dialog. Стоп-фраза и локальная громкость идут мимо
+        // partialResponse (локальные пути processText) — не задеваются.
+        // this.device может быть undefined при ошибке загрузки → ?? false;
+        // читается на каждый partialResponse (конфиг мог смениться голосом).
+        const listenAlways = this.device?.config.settings.listen.enabled ?? false
+        // shouldListen в типах процессора доступен только при finished:true —
+        // сужаем тернарником
+        const shouldListen = partialResponse.finished
+          ? partialResponse.shouldListen || listenAlways
+          : false
+
         // processor (types 1.0.15) присылает directives как вызовы функций
         // {name, arguments} — конвертируем в device-директивы.
         const directives = partialResponse.directives
@@ -365,7 +396,7 @@ export class Dialog {
         // Синхронную смену state (READY_TO_START_VOICE/CLOSED) оставляем здесь,
         // асинхронную часть (применение → TTS → очередь) — в цепочке.
         if (partialResponse.finished) {
-          if (partialResponse.shouldListen) {
+          if (shouldListen) {
             this.state = DialogState.READY_TO_START_VOICE
           } else {
             this.state = DialogState.CLOSED
@@ -393,7 +424,7 @@ export class Dialog {
             this.responsesQueue.push({
               commands,
               finished: partialResponse.finished,
-              shouldListen: partialResponse.finished ? partialResponse.shouldListen : false,
+              shouldListen,
               speech: Buffer.from([]),
               text: null
             })
@@ -407,7 +438,7 @@ export class Dialog {
             this.responsesQueue.push({
               commands,
               finished: partialResponse.finished,
-              shouldListen: partialResponse.finished ? partialResponse.shouldListen : false,
+              shouldListen,
               speech: Buffer.from(result.voiceOutput),
               text
             })
@@ -416,7 +447,7 @@ export class Dialog {
             this.responsesQueue.push({
               commands,
               finished: partialResponse.finished,
-              shouldListen: partialResponse.finished ? partialResponse.shouldListen : false,
+              shouldListen,
               speech: Buffer.from([]),
               text
             })

@@ -53,6 +53,13 @@ const rawDeviceConfig = z.object({
       timezone: z.string().default('Europe/Moscow'),
       upnpDiscovery: z.boolean().default(false)
     }),
+    // specs/always-listen D7: флаг «всегда слушать после ответа».
+    // Отдельная секция (НЕ в general — колонка PUT-ит general_settings_v1
+    // целиком и затёрла бы поле, инцидент volume_control/79ee549f).
+    // Девайсу не отправляется — флаг чисто серверный.
+    listen: z.object({
+      enabled: z.boolean().default(false)
+    }),
     nightLight: z.object({
       color: z.string().default('orange'),
       enabled: z.boolean().default(false),
