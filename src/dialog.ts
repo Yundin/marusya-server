@@ -68,6 +68,14 @@ export class Dialog {
 
   private processorSesssion: ProcessorSession | undefined
 
+  // specs/always-listen D12: процессор закрывает WS-сессию сразу после ответа
+  // с continue_dialog:false («диалог закончен»). Пока флаг always-listen
+  // держит диалог живым, close-событие этой сессии НЕ должно пушить
+  // заглушку «text: ""» — иначе она обгоняет настоящий ответ (resultChain
+  // ещё ждёт silero) и уходит в /phrase/result пустым tts (красное кольцо,
+  // приёмка E4 11.12.2026). True с момента доставки finished-ответа.
+  private processorAnswerFinished = false
+
   private responsesQueue: DialogResult[] = []
 
   // применение директив + TTS + постановка в очередь — по цепочке, чтобы два
@@ -354,14 +362,29 @@ export class Dialog {
     let processorSession = this.processorSesssion
 
     if (!processorSession) {
+      // сессии нет: первая фраза диалога (openSessionPromise из init) либо
+      // прошлая умерла (процессор рвёт WS после continue_dialog:false — D12),
+      // тогда открываем свежую. Контекст LLM живёт в сессии: после мёртвой
+      // сессии follow-up продолжается уже без истории — это цена жизни
+      // диалога поверх continue_dialog:false, осознанный трейд-офф флага.
       if (!this.openSessionPromise) {
-        throw new Error('no processor session created?')
+        this.openSessionPromise = this.properties.processor.openSession().then(async session => {
+          await session.prepare(MARUSYA_DIRECTIVE_FUNCTIONS)
+          return session
+        })
       }
-
       processorSession = await this.openSessionPromise
 
       processorSession.addListener('close', () => {
-        if (this.state !== DialogState.CLOSED) {
+        // сессия умерла: если это закрытие после нашего ответа (процессор
+        // рвёт WS после continue_dialog:false), мы не пушим заглушку —
+        // настоящий результат уже в очереди/в полёте (D12); поле сессии
+        // чистим, чтобы следующая фраза диалога открыла живую сессию
+        if (this.processorSesssion === processorSession) {
+          this.processorSesssion = undefined
+          this.openSessionPromise = undefined
+        }
+        if (this.state !== DialogState.CLOSED && !this.processorAnswerFinished) {
           this.state = DialogState.CLOSED
           this.responsesQueue.push({
             commands: [],
@@ -386,6 +409,10 @@ export class Dialog {
         const shouldListen = partialResponse.finished
           ? partialResponse.shouldListen || listenAlways
           : false
+
+        if (partialResponse.finished) {
+          this.processorAnswerFinished = true
+        }
 
         // processor (types 1.0.15) присылает directives как вызовы функций
         // {name, arguments} — конвертируем в device-директивы.
@@ -459,6 +486,7 @@ export class Dialog {
     }
 
     this.processorSesssion = processorSession
+    this.processorAnswerFinished = false
 
     // specs/spotify-functions: our-deviceId в metadata.internal — spotify-functions
     // выбирает, на какой колонке играть; processor передаёт internal как есть.
