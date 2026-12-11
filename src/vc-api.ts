@@ -1137,6 +1137,9 @@ export function registerVCApiRoutes (app: Application, server: Server,
       logger.error('failed to build phrase result: ', error)
     }
 
+    // ВРЕМЕННАЯ диагностика (приёмка E4 always-listen 11.12.2026): тело ответа
+    // на /phrase/result — убрать после разбора красного кольца
+    logger.info(`phrase result: ${JSON.stringify({ commands, controls, finished, shouldListen })}`)
     response.status(200).json({
       qid: generateQueryId(),
       result: {
