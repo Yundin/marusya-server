@@ -397,13 +397,12 @@ export class Dialog {
       })
 
       processorSession.addListener('partialResponse', partialResponse => {
-        // specs/always-listen D8: флаг «всегда слушать» — после каждого
-        // ответа микрофон открывается снова, даже если модель не вернула
-        // continue_dialog. Стоп-фраза и локальная громкость идут мимо
-        // partialResponse (локальные пути processText) — не задеваются.
-        // this.device может быть undefined при ошибке загрузки → ?? false;
-        // читается на каждый partialResponse (конфиг мог смениться голосом).
-        const listenAlways = this.device?.config.settings.listen.enabled ?? false
+        // specs/always-listen D13 (решение владельца 11.12.2026 вместо
+        // per-device D7/D9): флаг один на сервер — env MARUSYA_ALWAYS_LISTEN=1.
+        // После каждого ответа микрофон открывается снова, даже если модель
+        // не вернула continue_dialog. Стоп-фраза и локальная громкость идут
+        // мимо partialResponse (локальные пути processText) — не задеваются.
+        const listenAlways = process.env.MARUSYA_ALWAYS_LISTEN === '1'
         // shouldListen в типах процессора доступен только при finished:true —
         // сужаем тернарником
         const shouldListen = partialResponse.finished

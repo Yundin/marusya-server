@@ -72,22 +72,6 @@ export const MARUSYA_DIRECTIVE_FUNCTIONS: DirectiveFunctions = {
     },
     description: 'Включить часы на дисплее колонки («включи/покажи часы»)'
   },
-  listenAlwaysDisable: {
-    arguments: {
-      additionalProperties: false,
-      properties: {},
-      type: 'object'
-    },
-    description: 'Выключить режим постоянного слушания: после ответов колонка снова будет ждать wake-слово «Маруся»'
-  },
-  listenAlwaysEnable: {
-    arguments: {
-      additionalProperties: false,
-      properties: {},
-      type: 'object'
-    },
-    description: 'Включить режим постоянного слушания после ответов колонки: микрофон остаётся открытым, wake-слово не нужно; выключается фразой «стоп» или тишиной'
-  },
   nightLightDisable: {
     arguments: {
       additionalProperties: false,
