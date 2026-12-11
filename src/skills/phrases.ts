@@ -18,13 +18,33 @@ export function normalizePhrase (text: string): string {
     .trim()
 }
 
+// Слышимые вариации wake-слова у GigaAM (боевые логи приёмки 10–11.12.2026:
+// «Марюся, стоп.» не глушало, «Варуся?» уходило в LLM). Хардкод по решению
+// владельца — нечёткий матч отклонён (дешёвого фикса нет). «Маруська» и
+// прочие продолжения не задеваются: после варианта требуется пробел или
+// конец строки.
+const WAKE_WORDS = [
+  'маруся',
+  'марюся',
+  'марусь',
+  'марюсь',
+  'варуся',
+  'варюся',
+  'варусь',
+  'варюсь'
+] as const
+
+const leadingWakeRe = new RegExp(`^(?:${WAKE_WORDS.join('|')})(\\s+|$)`)
+const wakeSeparatorRe = new RegExp(`(?:^|\\s)(?:${WAKE_WORDS.join('|')})(?:\\s|$)`)
+
 // Wake-слово может звучать в любом месте фразы, причём несколько раз
 // («ой, маруся, стоп»; «маруся, расскажи историю… ладно, маруся, stop»).
-// Режем нормализованный текст по «маруся» и матчем каждый кусок отдельно:
-// «ой маруся стоп» → [«ой», «стоп»]. Сегмент без «маруся» — вся строка целиком.
+// Режем нормализованный текст по вариациям wake и матчем каждый кусок
+// отдельно: «ой маруся стоп» → [«ой», «стоп»]. Сегмент без wake — вся
+// строка целиком.
 export function splitByWakeWord (normalized: string): string[] {
   return normalized
-    .split(/(?:^|\s)маруся(?:\s|$)/)
+    .split(wakeSeparatorRe)
     .map(segment => segment.trim())
     .filter(segment => segment !== '')
 }
@@ -35,7 +55,7 @@ export function stripWakeWord (normalized: string): string {
   // тоже срезается; раньше требовался пробел после, и голый «маруся»
   // проходил в LLM (боевой лог приёмки E1 10.12.2026: «Маруся.» → LLM
   // «Чем могу помочь?» + follow-up цикл)
-  return normalized.replace(/^маруся(\s+|$)/, '').trim()
+  return normalized.replace(leadingWakeRe, '').trim()
 }
 
 const STOP_PHRASES = new Set([

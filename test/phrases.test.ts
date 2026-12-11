@@ -26,6 +26,18 @@ describe('normalizePhrase + stripWakeWord', () => {
     assert.strictEqual(toPhrase('МАРУСЯ.'), '')
     assert.strictEqual(toPhrase('маруся привет'), 'привет')
   })
+
+  it('слышимые вариации wake-слова стрипаются и режутся как «маруся»', () => {
+    assert.strictEqual(toPhrase('Марюся, стоп.'), 'стоп')
+    assert.strictEqual(toPhrase('Варуся?'), '')
+    assert.strictEqual(toPhrase('Марусь, который час'), 'который час')
+    assert.deepStrictEqual(
+      splitByWakeWord(normalizePhrase('ой, варюся, стоп')),
+      ['ой', 'стоп']
+    )
+    // продолжения слова не задеваются
+    assert.strictEqual(toPhrase('маруська сидела'), 'маруська сидела')
+  })
 })
 
 describe('isStopPhrase', () => {
