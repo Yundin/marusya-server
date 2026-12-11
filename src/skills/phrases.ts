@@ -31,7 +31,11 @@ export function splitByWakeWord (normalized: string): string[] {
 
 // ASR обычно пишет wake-слово вместе с командой: «маруся стоп» → «стоп»
 export function stripWakeWord (normalized: string): string {
-  return normalized.replace(/^маруся\s+/, '').trim()
+  // (\s+|$): голый wake («маруся» одним словом, specs/always-listen D5) —
+  // тоже срезается; раньше требовался пробел после, и голый «маруся»
+  // проходил в LLM (боевой лог приёмки E1 10.12.2026: «Маруся.» → LLM
+  // «Чем могу помочь?» + follow-up цикл)
+  return normalized.replace(/^маруся(\s+|$)/, '').trim()
 }
 
 const STOP_PHRASES = new Set([

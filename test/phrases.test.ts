@@ -19,6 +19,13 @@ describe('normalizePhrase + stripWakeWord', () => {
     assert.strictEqual(toPhrase('маруся маруся стоп'), 'маруся стоп')
     assert.strictEqual(toPhrase('стоп'), 'стоп')
   })
+
+  it('голый wake одним словом — пустой текст (specs/always-listen D5)', () => {
+    assert.strictEqual(toPhrase('Маруся'), '')
+    assert.strictEqual(toPhrase('Маруся?'), '')
+    assert.strictEqual(toPhrase('МАРУСЯ.'), '')
+    assert.strictEqual(toPhrase('маруся привет'), 'привет')
+  })
 })
 
 describe('isStopPhrase', () => {
