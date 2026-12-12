@@ -259,7 +259,7 @@ export class Dialog {
   // идёт в commands раньше tts). Контракт завершения — как partialResponse
   // с finished+!shouldListen: CLOSED, close, результат в очередь для /phrase/result.
   private async processLocalVolume (directive: Directive): Promise<void> {
-    this.logger.info(`local volume phrase: ${directive.type}`)
+    this.logger.debug(`local volume phrase: ${directive.type}`)
 
     let commands: unknown[] = []
     let text = FALLBACK.storageUnavailable()
@@ -313,7 +313,7 @@ export class Dialog {
     const normalized = normalizePhrase(text)
     const stopSegment = findStopPhrase(normalized)
     if (stopSegment !== null) {
-      this.logger.info(`local stop phrase: "${text}" (segment "${stopSegment}")`)
+      this.logger.debug(`local stop phrase: "${text}" (segment "${stopSegment}")`)
       this.state = DialogState.CLOSED
       this.responsesQueue.push({
         commands: [],
@@ -332,7 +332,7 @@ export class Dialog {
     // (как стоп-фраза, но без pause_control: ничего не играет). ДО loadDevice
     // — девайс не нужен.
     if (stripWakeWord(normalized) === '') {
-      this.logger.info(`empty text after wake strip, closing quietly: "${text}"`)
+      this.logger.debug(`empty text after wake strip, closing quietly: "${text}"`)
       this.state = DialogState.CLOSED
       this.responsesQueue.push({
         commands: [],

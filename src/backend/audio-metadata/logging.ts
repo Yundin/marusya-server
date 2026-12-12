@@ -32,7 +32,7 @@ class LoggingAudioMetadataBackendSession extends AudioMetadataBackendSession {
     await fsPromises.writeFile(filePath,
       data
     )
-    this.logger.info(`Saved log to '${filePath}'`)
+    this.logger.debug(`Saved log to '${filePath}'`)
 
     return {}
   }

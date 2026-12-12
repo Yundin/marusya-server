@@ -697,7 +697,7 @@ export function registerVCApiRoutes (app: Application, server: Server,
     }
 
     const event = getQueryOrThrow(request, 'event')
-    logger.info(`received event: ${event}, ${JSON.stringify(request.body)}`)
+    logger.debug(`received event: ${event}, ${JSON.stringify(request.body)}`)
 
     const snapshot = eventBodyType.safeParse(request.body)
     if (snapshot.success && snapshot.data !== undefined) {
@@ -1308,10 +1308,10 @@ export function registerVCApiRoutes (app: Application, server: Server,
     const vcConnection = new VCConnection(connection, deviceId, backends,
       streamIdToSpeechMap, eventIdToTextMap)
     router.connections.add(vcConnection)
-    logger.info(`received WS connection from ${deviceId}`)
+    logger.debug(`received WS connection from ${deviceId}`)
 
     connection.addEventListener('close', reason => {
-      logger.info('WS closed: ', reason.code)
+      logger.debug('WS closed: ', reason.code)
       router.connections.delete(vcConnection)
     })
     connection.addEventListener('error', error => {

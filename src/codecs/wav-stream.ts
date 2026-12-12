@@ -61,7 +61,7 @@ export class WavStreamDecoder {
       }
       if (!this.headerLogged) {
         this.headerLogged = true
-        this.logger.info(`wav stream header: ${describeFmt(parsed.fmt)}`)
+        this.logger.debug(`wav stream header: ${describeFmt(parsed.fmt)}`)
       }
       if (parsed.dataOffset === null) {
         // заголовок без data-чанка — данные пойдут в следующих чанках
