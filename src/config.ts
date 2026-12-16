@@ -42,6 +42,17 @@ export function convertGeneralConfig (deviceId: string, name: string, config: De
   }
 }
 
+export function convertNightLightConfig (config: DeviceConfig['settings']['nightLight']): unknown {
+  return {
+    color: config.color,
+    enabled: config.enabled,
+    id: config.id,
+    mode: config.mode,
+    revision: config.revision,
+    speed: config.speed
+  }
+}
+
 export function convertNightModeConfig (deviceId: string, config: DeviceConfig['settings']['nightMode']): unknown {
   return {
     enabled: config.enabled,

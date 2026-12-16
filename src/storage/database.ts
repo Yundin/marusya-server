@@ -1,5 +1,6 @@
 import { Column, DataSource, Entity, PrimaryColumn } from 'typeorm'
 
+import { getLogger } from '../logger'
 import { deviceConfig, DeviceConfig } from './types'
 
 export interface DeviceInfo {
@@ -66,6 +67,8 @@ export class DeviceStorage {
   }
 
   async saveConfig (deviceInfo: DeviceInfo): Promise<void> {
+    const logger = getLogger()
+    logger.debug(`saveConfig: ${deviceInfo.id} alarms.rev=${deviceInfo.config.settings.alarms.revision} timers=${deviceInfo.config.timers.items.length}`)
     await this.dataSource.transaction(async manager => {
       const deviceRepository = manager.getRepository(Device)
       const device = await deviceRepository.findOne({
@@ -76,6 +79,7 @@ export class DeviceStorage {
       if (device) {
         device.config = deviceInfo.config
         await deviceRepository.save(device)
+        logger.debug(`saveConfig: ${deviceInfo.id} row written`)
         return
       }
       throw new Error(`device ${deviceInfo.id} not found`)
