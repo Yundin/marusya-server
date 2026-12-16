@@ -10,6 +10,7 @@ import { BufferedAudioMetadataBackend } from './backend/audio-metadata/buffered'
 import { BasicProcessorBackend } from './backend/processors/basic'
 import { GigaAMSTTBackend } from './backend/stt/gigaam'
 import { OpenAITTSBackend } from './backend/tts/openai'
+import { DeviceRuntime } from './device-state'
 import { getEnvironment } from './environment'
 import { getLogger } from './logger'
 import { DeviceStorage } from './storage/database'
@@ -80,7 +81,7 @@ const server = app.listen(environment.PORT, error => {
   logger.info(`server started on :${environment.PORT}`)
 })
 
-const vcRouter = registerVCApiRoutes(app, server, storage, backends)
+const vcRouter = registerVCApiRoutes(app, server, storage, backends, new DeviceRuntime())
 
 const apiServer = new Elysia({
   adapter: node()
