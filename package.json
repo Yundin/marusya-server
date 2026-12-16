@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "VK Capsula emulated backend",
   "scripts": {
-    "start": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "test": "tsx --test test/*.test.ts"
   },
   "keywords": [],
   "author": "radioegor146",
@@ -40,5 +41,14 @@
     "ws": "^8.20.1",
     "ws-server": "^1.0.0",
     "zod": "^4.4.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "@discordjs/opus"
+    ]
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^12.2.0"
   }
 }
